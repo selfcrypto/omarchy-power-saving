@@ -9,7 +9,8 @@ release needs a `[Verify]` issue naming the full HEAD SHA, and any later push ma
 
 ```bash
 git push origin main
-git tag v1.5.0 && git push origin v1.5.0
+v=$(jq -r .version manifest.json)
+git tag "v$v" && git push origin "v$v"
 git rev-parse HEAD
 ```
 
@@ -18,7 +19,7 @@ git rev-parse HEAD
 
 ```bash
 gh issue create -R omacom/omarchy-plugin-marketplace \
-  --title "[Verify]: io.github.selfcrypto.power-saving 1.5.0" --body-file <body.md>
+  --title "[Verify]: io.github.selfcrypto.power-saving $v" --body-file <body.md>
 ```
 
 5. A bot validates, then a maintainer applies `approved-and-verified`. While the issue is open,

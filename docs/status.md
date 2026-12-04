@@ -3,14 +3,15 @@
 Current state only. The next session starts here. History: `docs/history/status-journal.md`.
 Budget 15 KB.
 
-## Where things stand, 2026-11-22
+## Where things stand, 2026-12-04
 
 | Thing | State |
 |---|---|
 | Released | 1.6.0 (`8be2ffe`), verified on the marketplace (#12622, approved 2026-10-26) |
-| In review | 1.6.1 (`4cf7ecf`), `[Verify]` #15657 open since 2026-11-22, bot checks passed, waiting for a maintainer. Push nothing until it is approved |
-| `main` on GitHub | 1.6.1, tag `v1.6.1` |
+| In review | 1.6.2 (tag `v1.6.2`), `[Verify]` #15657 retargeted on 2026-12-04 after the reviewer's finding on 1.6.1 (a second settings change undid the first). Push nothing until it is approved |
+| `main` on GitHub | 1.6.2, tag `v1.6.2` |
 | Installed copy | 1.6.0 plus the 1.6.1 working files (`AccentSwitch.qml`, `Panel.qml`) copied in; `omarchy plugin update` after approval |
+| Not checked live | 1.6.2 ran only in the headless service tests (44) and the review reproductions. The screen was locked during the release, so the shell was not restarted. Live check steps: two quick IPC timeout writes on stages that are off, both must reach `shell.json` |
 
 ## Pending
 
