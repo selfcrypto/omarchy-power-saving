@@ -315,22 +315,32 @@ function stageSettingsFor(entrySettings, stageConfig) {
 
 // Entries this service wrote that shell.json has not shown yet, oldest first.
 // The host replaces the whole entry on every write, so each write starts from
-// the newest of them, not from the last file reload.
+// the newest of them, not from the last file reload. The host writes the
+// file asynchronously, so a reload can still show the entry from before.
 function entryInEffect(fileEntry, pending) {
   return pending && pending.length ? pending[pending.length - 1] : (fileEntry || {})
 }
 
-// After a reload: the file showing one of the pending entries drops it and
-// every older one. The file showing none of them is an outside edit, and it wins.
-// `settled`: the reload made once writes have stopped for a while. Then the file
-// wins whatever it shows, since equal content does not prove the plugin wrote it.
-function pendingAfterLoad(pending, fileEntry, settled) {
-  if (settled) return []
+// After a reload, what is still pending. `baseline` is the entry the file
+// showed when the oldest pending write was issued. Returns
+// { pending, baseline, outcome }, outcome being one of:
+//   "acknowledged"  the file shows the newest pending entry: every write landed
+//   "partial"       it shows an earlier one: that one and the older ones landed,
+//                   the later ones are in transit and the shown one is the new baseline
+//   "in-transit"    it still shows the baseline: nothing landed yet, all stay pending
+//   "outside"       it shows something else: an outside edit, and the file wins
+//   "none"          nothing was pending
+function pendingAfterLoad(pending, fileEntry, baseline) {
   var list = pending || []
+  if (!list.length) return { pending: [], baseline: null, outcome: "none" }
   var seen = JSON.stringify(fileEntry || {})
-  for (var i = list.length - 1; i >= 0; i--)
-    if (JSON.stringify(list[i]) === seen) return list.slice(i + 1)
-  return []
+  for (var i = list.length - 1; i >= 0; i--) {
+    if (JSON.stringify(list[i]) !== seen) continue
+    if (i === list.length - 1) return { pending: [], baseline: null, outcome: "acknowledged" }
+    return { pending: list.slice(i + 1), baseline: list[i], outcome: "partial" }
+  }
+  if (JSON.stringify(baseline || {}) === seen) return { pending: list, baseline: baseline, outcome: "in-transit" }
+  return { pending: [], baseline: null, outcome: "outside" }
 }
 
 if (typeof module !== "undefined") {

@@ -5,18 +5,14 @@ const { quickshellAvailable, runService } = require("./service-harness.js")
 
 const skip = quickshellAvailable() ? false : "quickshell not installed"
 
-// Longer than the 2 s after the last write when pending entries settle.
-const settleWait = 2300
-
-function run(body) {
-  const r = runService(body)
+function run(body, options) {
+  const r = runService(body, options)
   assert.strictEqual(r.code, 0, r.output)
   return r.results
 }
 
 test("turning a stage on says when its time moved", { skip }, () => {
   const r = run(`
-    var settleWait = ${settleWait}
     config({ screensaver: 150, lock: 900, lockEnabled: true, suspend: 600, suspendEnabled: false })
     setStageEnabled("suspend", true)
     result("note", orderNote)
@@ -27,43 +23,116 @@ test("turning a stage on says when its time moved", { skip }, () => {
   assert.strictEqual(r.note, "Suspend moved to 15 min")
 })
 
-test("an outside restore of an earlier write wins once writes settle", { skip }, () => {
+// Finding 1 of the second Codex review: the host writes shell.json asynchronously.
+test("two quick writes land in the file and both stay in effect", { skip }, () => {
   const r = run(`
-    var settleWait = ${settleWait}
+    after(300, function() {
+      fileHost(fileEntrySettings, 0)
+      setStageEnabled("lock", false)
+      setStageEnabled("standby", true)
+      after(1000, function() {
+        result("lock", stageEnabled("lock"))
+        result("standby", stageEnabled("standby"))
+        result("pending", pendingEntries.length)
+        result("file", fileEntrySettings)
+        done()
+      })
+    })
+  `, { realConfig: true, shellEntry: { screensaver: 150, lock: 300, lockEnabled: true, standby: 600, standbyEnabled: false } })
+  assert.deepStrictEqual([r.lock, r.standby, r.pending], [false, true, 0])
+  assert.strictEqual(r.file.lockEnabled, false)
+  assert.strictEqual(r.file.standbyEnabled, true)
+})
+
+test("a write still on its way after the settle time keeps its change", { skip }, () => {
+  // The host's file write lands 3 s after the call; the second write comes at 2.4 s.
+  const r = run(`
+    after(300, function() {
+      fileHost(fileEntrySettings, 3000)
+      setStageEnabled("lock", true)
+      after(2400, function() {
+        result("lockBeforeSecond", lockEnabled)
+        result("pendingBeforeSecond", pendingEntries.length)
+        setStageEnabled("standby", true)
+        result("secondWriteLock", hostEntry.lockEnabled)
+      })
+      after(7500, function() {
+        result("lock", lockEnabled)
+        result("standby", standbyEnabled)
+        result("pending", pendingEntries.length)
+        result("file", fileEntrySettings)
+        done()
+      })
+    })
+  `, { realConfig: true, timeoutMs: 12000,
+       shellEntry: { screensaver: 150, lock: 300, lockEnabled: false, standby: 600, standbyEnabled: false } })
+  assert.deepStrictEqual([r.lockBeforeSecond, r.pendingBeforeSecond, r.secondWriteLock], [true, 1, true])
+  assert.deepStrictEqual([r.lock, r.standby, r.pending], [true, true, 0])
+  assert.strictEqual(r.file.lockEnabled, true)
+  assert.strictEqual(r.file.standbyEnabled, true)
+})
+
+test("an earlier write shown again keeps the later one pending and issues it again", { skip }, () => {
+  const r = run(`
     config({ screensaver: 150, lock: 900, lockEnabled: true })
     setStageTimeout("lock", 300)
     var a = hostEntry
     setStageTimeout("lock", 600)
-    // Both writes reach disk, then an editor puts the first back before the reload.
-    disk = a
+    var b = hostEntry
+    hostEntry = {}
     config(a)
-    result("before", stageTimeout("lock"))
-    after(settleWait, function() {
-      result("after", stageTimeout("lock"))
-      result("pending", pendingEntries.length)
-      done()
-    })
+    result("pendingAfterFirst", pendingEntries.length)
+    result("lockAfterFirst", stageTimeout("lock"))
+    // What pendingSettleTimer does when it runs out.
+    retryPendingWrite()
+    result("retried", hostEntry.lock)
+    config(b)
+    result("pending", pendingEntries.length)
+    result("lock", stageTimeout("lock"))
+    result("timer", pendingSettleTimer.running)
+    done()
   `)
-  assert.strictEqual(r.before, 600)
-  assert.strictEqual(r.after, 300)
-  assert.strictEqual(r.pending, 0)
+  assert.deepStrictEqual(r, { pendingAfterFirst: 1, lockAfterFirst: 600, retried: 600, pending: 0, lock: 600, timer: false })
 })
 
-test("two quick writes keep both changes through the settling reload", { skip }, () => {
+test("an outside edit wins over pending writes", { skip }, () => {
   const r = run(`
-    var settleWait = ${settleWait}
-    config({ screensaver: 150, lock: 300, lockEnabled: true, standby: 600, standbyEnabled: false })
-    setStageEnabled("lock", false)
-    setStageEnabled("standby", true)
-    disk = hostEntry
-    after(settleWait, function() {
-      result("lock", stageEnabled("lock"))
-      result("standby", stageEnabled("standby"))
+    config({ screensaver: 150, lock: 900, lockEnabled: true })
+    setStageTimeout("lock", 300)
+    config({ screensaver: 150, lock: 1200, lockEnabled: true })
+    result("pending", pendingEntries.length)
+    result("lock", stageTimeout("lock"))
+    result("timer", pendingSettleTimer.running)
+    done()
+  `)
+  assert.deepStrictEqual(r, { pending: 0, lock: 1200, timer: false })
+})
+
+test("a write the file never shows is retried three times, then the file wins", { skip }, () => {
+  const r = run(`
+    pendingSettleTimer.interval = 200
+    var calls = 0
+    root.shell = { updateEntryInline: function(id, next) { calls++; return true } }
+    config({ screensaver: 150, lock: 900, lockEnabled: true })
+    disk = { screensaver: 150, lock: 900, lockEnabled: true }
+    setStageTimeout("lock", 300)
+    // The reload that a watcher would make, still showing the old entry.
+    config(disk)
+    result("pendingInTransit", pendingEntries.length)
+    // Three retries at 200 ms each, then the file wins at 800 ms.
+    after(2000, function() {
+      result("calls", calls)
       result("pending", pendingEntries.length)
+      result("lock", stageTimeout("lock"))
+      result("event", lastEvent)
       done()
     })
   `)
-  assert.deepStrictEqual(r, { lock: false, standby: true, pending: 0 })
+  assert.strictEqual(r.pendingInTransit, 1)
+  assert.strictEqual(r.calls, 4)
+  assert.strictEqual(r.pending, 0)
+  assert.strictEqual(r.lock, 900)
+  assert.match(r.event, /^config-unconfirmed/)
 })
 
 test("timeouts above 24 h are refused, and read from the file as 24 h", { skip }, () => {

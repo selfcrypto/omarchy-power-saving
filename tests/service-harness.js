@@ -14,6 +14,16 @@
 //   disk                       this plugin's entry as a file view reload reads it
 //   after(ms, fn)              runs fn later
 //   done()                     ends the run; every body must call it
+//
+// `runService(body, options)` options:
+//   shellEntry   this plugin's entry in a real $HOME/.config/omarchy/shell.json
+//   realConfig   shellConfigFile is Service.qml's own FileView (watcher and
+//                handlers), and fileHost(entry, delayMs) installs a host that
+//                writes that file through another FileView, delayMs late, and,
+//                like the real host, answers false when its copy already
+//                holds the entry (hostWrites counts the writes)
+//   timeoutMs    run time limit (default 8000)
+//   inspect(dir) called with the temp HOME before it is removed
 const fs = require("node:fs")
 const os = require("node:os")
 const path = require("node:path")
@@ -32,7 +42,8 @@ function block(source, start, end) {
   return source.slice(from, to)
 }
 
-function serviceQml(body) {
+function serviceQml(body, options) {
+  options = options || {}
   const source = fs.readFileSync(path.join(repo, "Service.qml"), "utf8")
   const props = block(source, "  // Injected", "  function secondsFromConfig")
   const functions = (source.match(/^  function [\s\S]*?^  }/gm) || []).join("\n")
@@ -41,8 +52,15 @@ function serviceQml(body) {
   const processes = [...source.matchAll(/^  Process \{\n    id: (\w+)/gm)].map(m => m[1])
   const fileViews = [...source.matchAll(/^  FileView \{\n    id: (\w+)/gm)].map(m => m[1])
   const handlers = block(source, "  onCycleEnabledChanged:", "  Timer {\n    id: orderNoteTimer")
+  const realFileViews = options.realConfig ? ["shellConfigFile"] : []
+  const real = realFileViews.map(id => {
+    const m = source.match(new RegExp("^  FileView \\{\\n    id: " + id + "\\n[\\s\\S]*?^  }", "m"))
+    if (!m) throw new Error("Service.qml FileView not found: " + id)
+    return m[0]
+  })
   const stubs = processes.map(id => `  QtObject { id: ${id}; property bool running: false; property var command: [] }`)
-    .concat(fileViews.map(id => `  QtObject { id: ${id}; property int reloads: 0; function reload() { reloads++; root.stubReload("${id}") } }`))
+    .concat(real)
+    .concat(fileViews.filter(id => realFileViews.indexOf(id) < 0).map(id => `  QtObject { id: ${id}; property int reloads: 0; function reload() { reloads++; root.stubReload("${id}") } }`))
     .join("\n")
   // With their continuation lines (indented deeper).
   const ownActions = (source.match(/^  readonly property (?:bool ownAction\w+|real watchIdleSeconds):.*(?:\n    .*)*$/gm) || []).join("\n")
@@ -77,6 +95,22 @@ function serviceQml(body) {
     t.start()
   }
   function done() { finished = true; Qt.exit(0) }
+  property var hostMemory: null
+  property int hostWrites: 0
+  ${options.realConfig ? `FileView { id: hostWriter; path: root.shellConfigPath; atomicWrites: true; printErrors: false }
+  function fileHost(entry, delayMs) {
+    root.hostMemory = JSON.parse(JSON.stringify(entry))
+    root.shell = { updateEntryInline: function(id, next) {
+      if (JSON.stringify(next) === JSON.stringify(root.hostMemory)) return false
+      root.hostMemory = JSON.parse(JSON.stringify(next))
+      root.hostEntry = JSON.parse(JSON.stringify(next))
+      root.hostWrites++
+      var text = JSON.stringify({ bar: { layout: { right: [Object.assign({ id: pluginId }, next)] } } })
+      if (delayMs > 0) after(delayMs, function() { hostWriter.setText(text) })
+      else hostWriter.setText(text)
+      return true
+    } }
+  }` : ""}
   Component.onCompleted: Qt.callLater(function() {
     root.shell = { updateEntryInline: function(id, next) { root.hostEntry = JSON.parse(JSON.stringify(next)); return true } }
     root.stayAwakeStateLoaded = true
@@ -88,18 +122,24 @@ function serviceQml(body) {
       Qt.exit(1)
     }
   })
-  Timer { interval: 8000; running: true; onTriggered: if (!root.finished) { console.log("FAIL timeout"); Qt.exit(2) } }
+  Timer { interval: ${options.timeoutMs || 8000}; running: true; onTriggered: if (!root.finished) { console.log("FAIL timeout"); Qt.exit(2) } }
 `
   return "import QtQuick\nimport Quickshell\nimport Quickshell.Io\nimport \"IdleModel.js\" as IdleModel\nItem {\n  id: root\n"
     + [props, functions, timers, commands, stubs, handlers, scaffold].join("\n") + "\n}\n"
 }
 
-function runService(body) {
+function runService(body, options) {
+  options = options || {}
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "power-saving-service-"))
   try {
     fs.mkdirSync(path.join(dir, "runtime"), { mode: 0o700 })
     fs.copyFileSync(path.join(repo, "IdleModel.js"), path.join(dir, "IdleModel.js"))
-    fs.writeFileSync(path.join(dir, "shell.qml"), serviceQml(body))
+    if (options.shellEntry) {
+      fs.mkdirSync(path.join(dir, ".config", "omarchy"), { recursive: true })
+      fs.writeFileSync(path.join(dir, ".config", "omarchy", "shell.json"), JSON.stringify(
+        { bar: { layout: { right: [Object.assign({ id: "io.github.selfcrypto.power-saving" }, options.shellEntry)] } } }))
+    }
+    fs.writeFileSync(path.join(dir, "shell.qml"), serviceQml(body, options))
     const env = Object.assign({}, process.env, {
       HOME: dir, QT_QPA_PLATFORM: "offscreen", GSETTINGS_BACKEND: "memory",
       XDG_RUNTIME_DIR: path.join(dir, "runtime"), XDG_CACHE_HOME: path.join(dir, "cache"),
@@ -108,10 +148,11 @@ function runService(body) {
     delete env.WAYLAND_DISPLAY
     delete env.HYPRLAND_INSTANCE_SIGNATURE
     const run = spawnSync("quickshell", ["-p", path.join(dir, "shell.qml"), "--no-color"],
-      { env, encoding: "utf8", timeout: 15000 })
+      { env, encoding: "utf8", timeout: (options.timeoutMs || 8000) + 7000 })
     const output = (run.stdout || "") + (run.stderr || "")
     const results = {}
     for (const m of output.matchAll(/RESULT (\w+)=(.*)$/gm)) results[m[1]] = JSON.parse(m[2])
+    if (options.inspect) options.inspect(dir)
     return { code: run.status, output, results }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })

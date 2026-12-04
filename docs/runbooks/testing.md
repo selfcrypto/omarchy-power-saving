@@ -1,8 +1,10 @@
 # Testing
 
 Unit tests for the pure helpers, and service tests that run `Service.qml` headless in Quickshell
-(offscreen, temp HOME, the service's processes, monitors and files are inert stand-ins; one test
-runs a real `sleep` to check the helper time limit; skipped when `quickshell` is missing):
+(offscreen, temp HOME, the service's processes, monitors and files are inert stand-ins; skipped
+when `quickshell` is missing). Where a test needs the real thing it says so: `realConfig` runs the
+service's own `shell.json` watcher against a real file and a host writer that can write late, and
+the helper limit tests run real processes:
 
 ```bash
 node --test tests/

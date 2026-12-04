@@ -37,7 +37,9 @@ Budget 15 KB.
   the file reload shows it (`pendingEntries`, `IdleModel.entryInEffect`, `pendingAfterLoad`). Node tests
   pass; live check in the shell pending. Codex review of the branch: "moved to" notice restored
   (`setGatedStage` reads the old time before writing), headless service tests added; pending
-  entries settle 2 s after the last write, then the file wins (`pendingSettleTimer`); stage timeouts
+  entries stay until the file shows them, a reload still showing the entry from before keeps them, and
+  the newest is issued again every 2 s, three times, before the file wins (`pendingBaseline`,
+  `retryPendingWrite`); stage timeouts
   end at 24 h in IPC, panel and config (they overflowed the 32-bit timer values); screensaver and
   lock of a running cycle are timed from `awaySince`, so a lock turned on mid-cycle fires at its time
   (`scheduleCycleStages`); DPMS requests run one step at a time and the last wins, so a wake during

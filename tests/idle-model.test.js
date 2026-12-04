@@ -139,7 +139,7 @@ test("then hibernate goes off with suspend, string values included", () => {
 // The service as Service.qml writes it: the host replaces the whole entry,
 // and the plugin sees the file only when `reload` runs.
 function fakeService(entry, canHibernate) {
-  const s = { file: Object.assign({}, entry), pending: [] }
+  const s = { file: Object.assign({}, entry), pending: [], baseline: null }
   s.entry = () => M.entryInEffect(s.file, s.pending)
   s.write = (mutate) => {
     const current = s.entry()
@@ -147,11 +147,15 @@ function fakeService(entry, canHibernate) {
     mutate(next)
     M.exclusiveSettings(next, canHibernate)
     s.host = Object.assign({}, next)
+    if (!s.pending.length) s.baseline = s.file
     s.pending = s.pending.concat([next])
   }
-  s.reload = (fileEntry, settled) => {
+  s.reload = (fileEntry) => {
     s.file = Object.assign({}, fileEntry || s.host)
-    s.pending = M.pendingAfterLoad(s.pending, s.file, settled)
+    const after = M.pendingAfterLoad(s.pending, s.file, s.baseline)
+    s.pending = after.pending
+    s.baseline = after.baseline
+    return after.outcome
   }
   return s
 }
@@ -186,17 +190,31 @@ test("an outside edit of the entry wins over pending writes", () => {
   assert.deepStrictEqual(s.pending, [])
 })
 
-test("once writes settle, the file wins even when it shows an earlier write", () => {
+test("a reload still showing the entry from before the writes keeps them all", () => {
+  const s = fakeService({ lockEnabled: false, lock: 300 }, false)
+  s.write(idle => { idle.lockEnabled = true })
+  assert.strictEqual(s.reload({ lockEnabled: false, lock: 300 }), "in-transit")
+  assert.strictEqual(s.pending.length, 1)
+  s.write(idle => { idle.standbyEnabled = true })
+  assert.strictEqual(s.host.lockEnabled, true)
+  assert.strictEqual(s.reload(), "acknowledged")
+  assert.deepStrictEqual(s.entry(), { lockEnabled: true, lock: 300, standbyEnabled: true })
+})
+
+test("after a partial reload the shown entry is the new baseline", () => {
   const s = fakeService({ lock: 900 }, false)
   s.write(idle => { idle.lock = 300 })
   const a = s.host
   s.write(idle => { idle.lock = 600 })
-  // Within the window the file showing the first write keeps the second pending.
-  assert.strictEqual(M.pendingAfterLoad(s.pending, a).length, 1)
-  // An editor put the first back, and the settling reload is the first to see the file.
-  s.reload(a, true)
+  assert.strictEqual(s.reload(a), "partial")
+  assert.deepStrictEqual(s.baseline, a)
+  // The same file read again: the second write is still on its way.
+  assert.strictEqual(s.reload(a), "in-transit")
+  assert.strictEqual(s.entry().lock, 600)
+  // The entry from before both writes is not the baseline any more: an outside edit.
+  assert.strictEqual(s.reload({ lock: 900 }), "outside")
   assert.deepStrictEqual(s.pending, [])
-  assert.strictEqual(s.entry().lock, 300)
+  assert.strictEqual(s.entry().lock, 900)
 })
 
 test("a stage timeout is at most 24 h, and its milliseconds fit a timer", () => {

@@ -88,9 +88,13 @@ Item {
     fileConfig && IdleModel.isObject(fileConfig.bar) ? fileConfig.bar : (shell ? shell.barConfig : null), pluginId)
   // Entries written but not yet seen in the file, oldest first. Until the
   // reload shows them the newest is in effect, so a second write keeps the first.
-  // 2 s after the last write the file is read again and wins (pendingSettleTimer).
+  // pendingBaseline is the entry the file showed when the oldest of them was
+  // written: a reload still showing it means the write has not landed yet.
+  // Unconfirmed writes are issued again (pendingSettleTimer, retryPendingWrite).
   property var pendingEntries: []
-  property bool settleOnLoad: false
+  property var pendingBaseline: null
+  property int pendingRetries: 0
+  readonly property int pendingRetryLimit: 3
   readonly property var entrySettings: IdleModel.entryInEffect(fileEntrySettings, pendingEntries)
   readonly property var stageConfig: IdleModel.mergedStageConfig(entrySettings, idleConfig)
   readonly property int screensaverTimeoutSeconds: secondsFromConfig(stageConfig.screensaver, defaultScreensaverSeconds)
@@ -898,10 +902,40 @@ Item {
     var written = root.shell.updateEntryInline(root.pluginId, next)
     logEvent(written === false ? "config-write-rejected" : "config", label)
     if (written === false) return false
+    if (root.pendingEntries.length === 0) root.pendingBaseline = root.fileEntrySettings
     root.pendingEntries = root.pendingEntries.concat([next])
-    root.settleOnLoad = false
+    root.pendingRetries = 0
     pendingSettleTimer.restart()
     return true
+  }
+
+  function clearPendingEntries() {
+    pendingSettleTimer.stop()
+    root.pendingRetries = 0
+    root.pendingBaseline = null
+    root.pendingEntries = []
+  }
+
+  // pendingSettleTimer ran out and the file has not shown the newest entry.
+  // The write replaces the whole entry, so issuing it again is harmless: the
+  // host answers false when its own copy already holds it (the file write is
+  // still on its way) and writes it again when it lost it. After
+  // pendingRetryLimit tries the file wins and is read again.
+  function retryPendingWrite() {
+    if (root.pendingEntries.length === 0) return
+    if (root.pendingRetries >= root.pendingRetryLimit) {
+      logEvent("config-unconfirmed", "shell.json did not show the last write after "
+        + root.pendingRetries + " retries, the file wins")
+      clearPendingEntries()
+      shellConfigFile.reload()
+      return
+    }
+    root.pendingRetries++
+    var newest = root.pendingEntries[root.pendingEntries.length - 1]
+    var written = root.shell && typeof root.shell.updateEntryInline === "function"
+      ? root.shell.updateEntryInline(root.pluginId, newest) : false
+    logEvent("config-retry", root.pendingRetries + (written === false ? " (host already has it)" : ""))
+    pendingSettleTimer.restart()
   }
 
   // Every stage as { key: { enabled, seconds } }, for IdleModel.timeoutBounds.
@@ -1036,8 +1070,17 @@ Item {
     } catch (error) {
     }
     root.fileConfig = parsed
-    root.pendingEntries = IdleModel.pendingAfterLoad(root.pendingEntries, root.fileEntrySettings, root.settleOnLoad)
-    root.settleOnLoad = false
+    var after = IdleModel.pendingAfterLoad(root.pendingEntries, root.fileEntrySettings, root.pendingBaseline)
+    if (after.outcome === "acknowledged" || after.outcome === "outside") {
+      if (after.outcome === "outside") logEvent("config-outside-edit", "the file wins over "
+        + root.pendingEntries.length + " pending write(s)")
+      clearPendingEntries()
+    } else if (after.outcome === "partial") {
+      root.pendingBaseline = after.baseline
+      root.pendingEntries = after.pending
+      root.pendingRetries = 0
+      pendingSettleTimer.restart()
+    }
   }
 
   function refreshScreensaverToggle() {
@@ -1202,20 +1245,16 @@ Item {
     onTriggered: root.orderNote = ""
   }
 
-  // Writes have stopped: read shell.json once more and let it win over every
-  // pending entry. Without this, a file that shows an earlier write (an editor
-  // putting it back) keeps a later one in effect until the next file event.
-  // 2 s is far past the host's write and the watcher's reload (milliseconds)
-  // and past the panel's 400 ms commit pause, so a burst of writes settles once.
+  // 2 s after the last write (or retry) with entries still pending, the newest
+  // is issued again (retryPendingWrite). 2 s is far past the host's write and
+  // the watcher's reload (milliseconds) and past the panel's 400 ms commit
+  // pause, so a burst of writes is retried once. With pendingRetryLimit 3 the
+  // file wins 8 s after the last write that was never shown.
   Timer {
     id: pendingSettleTimer
     interval: 2000
     repeat: false
-    onTriggered: {
-      if (root.pendingEntries.length === 0) return
-      root.settleOnLoad = true
-      shellConfigFile.reload()
-    }
+    onTriggered: root.retryPendingWrite()
   }
 
   // Interval set by scheduleCycleStages, from awaySince.
