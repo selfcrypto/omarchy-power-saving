@@ -198,3 +198,19 @@ test("once writes settle, the file wins even when it shows an earlier write", ()
   assert.deepStrictEqual(s.pending, [])
   assert.strictEqual(s.entry().lock, 300)
 })
+
+test("a stage timeout is at most 24 h, and its milliseconds fit a timer", () => {
+  assert.strictEqual(M.MAX_TIMEOUT_SECONDS, 86400)
+  assert.ok(M.MAX_TIMEOUT_SECONDS * 1000 < 2147483647)
+  assert.strictEqual(M.timeoutFromConfig(4294967296, 300), 86400)
+  assert.strictEqual(M.timeoutFromConfig(86400, 300), 86400)
+  assert.strictEqual(M.timeoutFromConfig(900.7, 300), 900)
+  assert.strictEqual(M.timeoutFromConfig(-1, 300), 300)
+  assert.strictEqual(M.timeoutFromConfig("soon", 300), 300)
+})
+
+test("bounds always end at the 24 h limit", () => {
+  assert.deepStrictEqual(M.cappedBounds({ min: 10, max: -1 }), { min: 10, max: 86400 })
+  assert.deepStrictEqual(M.cappedBounds({ min: 10, max: 1200 }), { min: 10, max: 1200 })
+  assert.deepStrictEqual(M.cappedBounds({ min: 10, max: 100000 }), { min: 10, max: 86400 })
+})

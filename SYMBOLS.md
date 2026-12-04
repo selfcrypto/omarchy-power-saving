@@ -23,39 +23,42 @@ On/off switch with the size and off look of the shell's ToggleSwitch and an
 - property knobInset L31
 - property pad L32
 
-## IdleModel.js (353 lines)
+## IdleModel.js (372 lines)
 Pure helpers shared by Service.qml and Panel.qml. Cloned from
 - function secondsFromConfig L4
-- function boolFromConfig L10
-- function eventParts L17
-- function screensaverWindowsAfter L25
-- const STAGES L59: Firing order within a group is the panel's order (see GROUP_ORDER).
-- const STAGE_LABELS L61
-- function isStage L69
-- function stageLabel L73
-- const GROUP_ORDER L80: Equal times are allowed. Only stages that are on are held to it.
-- const EXCLUSIVE L85: the other off.
-- function exclusiveWith L87
-- function timeoutBounds L93: { key: { enabled, seconds } }: { min, max }, max -1 when there is no limit.
-- function clampToBounds L109: written by hand below it.
-- function firstTimeout L118: disabled then, so the value never fires).
-- function nextStageText L127: "" when none is.
-- function boundsReason L138: off has no bounds.
-- function durationText L152
-- function summaryText L164: firing order; "All stages off" when nothing is armed.
-- const TIMESPAN_UNITS L176
-- function timespanSeconds L187: -1 when it is empty or not understood.
-- function systemdBool L204: A systemd boolean (systemd.syntax(7)); `fallback` when empty or unknown.
-- function hibernateDelayText L218: "45 min / battery".
-- function hibernateDelayHint L226: The box's tooltip: the value in full, where it comes from, how to change it.
-- function isObject L238
-- const STAGE_KEYS L242
-- function barEntrySettings L246: without the id; {} when the entry is absent, so reads fall back.
-- function mergedStageConfig L265: A key missing from both stays missing so Service.qml's defaults apply.
-- function exclusiveSettings L280: while suspend is. Covers config edited by hand.
-- function stageSettingsFor L290
-- function entryInEffect L303: the newest of them, not from the last file reload.
-- function pendingAfterLoad L311: wins whatever it shows, since equal content does not prove the plugin wrote it.
+- const MAX_TIMEOUT_SECONDS L13: keeps every interval far inside it.
+- function timeoutFromConfig L16: A stage timeout from config: invalid gives `fallback`, above the limit the limit.
+- function cappedBounds L21: `bounds` from timeoutBounds with the 24 h limit as the upper end.
+- function boolFromConfig L26
+- function eventParts L33
+- function screensaverWindowsAfter L41
+- const STAGES L75: Firing order within a group is the panel's order (see GROUP_ORDER).
+- const STAGE_LABELS L77
+- function isStage L85
+- function stageLabel L89
+- const GROUP_ORDER L96: Equal times are allowed. Only stages that are on are held to it.
+- const EXCLUSIVE L101: the other off.
+- function exclusiveWith L103
+- function timeoutBounds L109: { key: { enabled, seconds } }: { min, max }, max -1 when there is no limit.
+- function clampToBounds L125: written by hand below it.
+- function firstTimeout L134: disabled then, so the value never fires).
+- function nextStageText L143: "" when none is.
+- function boundsReason L154: off has no bounds.
+- function durationText L168
+- function summaryText L180: firing order; "All stages off" when nothing is armed.
+- const TIMESPAN_UNITS L192
+- function timespanSeconds L203: -1 when it is empty or not understood.
+- function systemdBool L220: A systemd boolean (systemd.syntax(7)); `fallback` when empty or unknown.
+- function hibernateDelayText L234: "45 min / battery".
+- function hibernateDelayHint L242: The box's tooltip: the value in full, where it comes from, how to change it.
+- function isObject L254
+- const STAGE_KEYS L258
+- function barEntrySettings L262: without the id; {} when the entry is absent, so reads fall back.
+- function mergedStageConfig L281: A key missing from both stays missing so Service.qml's defaults apply.
+- function exclusiveSettings L296: while suspend is. Covers config edited by hand.
+- function stageSettingsFor L306
+- function entryInEffect L319: the newest of them, not from the last file reload.
+- function pendingAfterLoad L327: wins whatever it shows, since equal content does not prove the plugin wrote it.
 
 ## IdleSchedule.qml (200 lines)
 The stages in the order they fire: one stop per stage, sorted by timeout,
@@ -93,7 +96,7 @@ Minutes spin box for the stage rows: Omarchy's NumberField look, without
 - function keypadDigit L86: KP_Insert … KP_PageUp, as they arrive without NumLock, in keypad order 0–9.
 - function digitOf L103: The digit a key press types, "" for any other key.
 
-## Panel.qml (626 lines)
+## Panel.qml (627 lines)
 Power saving: a bar icon (highlighted while "stay awake" is on) with a panel
 - property svc L26
 - property ready L27
@@ -130,18 +133,18 @@ Power saving: a bar icon (highlighted while "stay awake" is on) with a panel
 - function minutesHint L103: Tooltip of a minutes field: its range and, when a neighbour sets it, why.
 - function switchHint L110: Tooltip of a stage switch: what turning it on also does, else what it is.
 - function minutesRange L120: minute, or out of order by hand, is shown as it is and not clamped.
-- property foreground L129
-- property accent L130
-- property urgent L131
-- property dim L132
-- property fontFamily L133
-- property hoverFill L134
-- component KeyCap L146: A key as printed on the keyboard, for the keys the panel answers to.
-- component StageRow L169: glyph-and-name part is a button that runs the stage at once.
-- component ThenHibernateRow L284: read-only, since the plugin cannot set it, and says how to on hover.
-- component StageGroup L381
+- property foreground L130
+- property accent L131
+- property urgent L132
+- property dim L133
+- property fontFamily L134
+- property hoverFill L135
+- component KeyCap L147: A key as printed on the keyboard, for the keys the panel answers to.
+- component StageRow L170: glyph-and-name part is a button that runs the stage at once.
+- component ThenHibernateRow L285: read-only, since the plugin cannot set it, and says how to on hover.
+- component StageGroup L382
 
-## Service.qml (1437 lines)
+## Service.qml (1438 lines)
 Power-saving idle service in five stages, each with its own switch and
 - property shell L59: Injected by omarchy-shell (the service loader).
 - property home L61
@@ -225,86 +228,86 @@ Power-saving idle service in five stages, each with its own switch and
 - property orderNote L180: the panel shows it for a few seconds.
 - property screensaverWindows L181
 - property screensaverWindowCount L182
-- function secondsFromConfig L184
-- function nowIso L188
-- function logEvent L192
-- function runProcess L199
-- property displaysOnCheck L225: cannot be read the screensaver launches as it always did.
-- property screensaverSkippedExitCode L226
-- function launchScreensaver L228
-- function startScreensaver L240: when one is running, and its windows are already tracked.
-- function handleScreensaverLaunchExit L246
-- function endIdleCycle L256: ignored because idledThisCycle is already false.
-- function lockSystem L265
-- function startIdleCycle L273
-- function cancelIdleCycle L296
-- function resetScreensaverWindows L313
-- function setScreensaverWindow L319
-- function handleScreensaverWindowOpened L326
-- function handleScreensaverWindowClosed L332
-- function eventParts L341
-- function adoptScreensaverWindows L349: nothing. So the open windows are read once at start and adopted.
-- function handleHyprlandEvent L368
-- property watchIdleSeconds L402: itself only exits on a key press or on losing focus.
-- property ownActionRunning L403
-- property ownActionRecent L405
-- function markOwnAction L407
-- function syncWatchMonitor L413
-- function enterAway L418
-- function endAway L429: Ends the away state without treating it as the user coming back.
-- function noteIdle L446: awaySince.
-- function scheduleAwayStages L451
-- function scheduleAwayStage L457
-- function fireAwayStandby L468
-- function fireAwaySuspend L474
-- function fireAwayHibernate L480
-- function stopScreensaver L486
-- function userReturned L493
-- function handleInput L504
-- function handleActivity L510: A monitor reported activity: `source` is its stage.
-- function handleIdleChanged L525
-- function handleWatchIdleChanged L538
-- property dpmsOffCommand L564: it a no-op.
-- property dpmsOnCommand L565
-- property screensaverStopCommand L590: it turns the monitors off.
-- function standbyDisplays L592
-- function wakeDisplays L605
-- function handleStandbyIdleChanged L611
-- property logindCall L627: at that moment so a system where it has gone since still suspends.
-- property suspendCall L628
-- function suspendSystem L633
-- function hibernateSystem L637
-- function setSuspendThenHibernate L643: same write.
-- function sleepSystem L653
-- function refreshHibernate L676: set up or removed while the shell runs.
-- function applyHibernateProbe L680
-- function handleHibernateIdleChanged L694
-- function handleSuspendIdleChanged L703
-- function stageEnabled L714
-- function stageTimeout L723
-- function stageJson L732
-- function statusJson L736
-- function mutateIdleConfig L813: (`pendingEntries`) until the reload shows it.
-- function stageStates L832: Every stage as { key: { enabled, seconds } }, for IdleModel.timeoutBounds.
-- function stageTimeoutBounds L843: that is off has no neighbour limit; it is moved into range when turned on.
-- function setStageTimeout L848
-- function timeoutWhenEnabled L858: that keeps it in order with the other stage of its group.
-- function noteMoved L866: Tells the panel a stage was moved; called only once the write went through.
-- function note L870
-- function setStageEnabled L875
-- function setGatedStage L916: `extra`, when given, changes more keys in the same write.
-- function persistStayAwake L936
-- function refreshStayAwakeState L951
-- function applyShellConfigText L955
-- function refreshScreensaverToggle L967
-- function applyScreensaverOff L971
-- function applyStayAwake L979
-- function handleStockIdle L1006: this one stays paused instead of fighting them for the setting.
-- function setIdleEnabled L1022
-- function armMonitor L1054
-- function syncMonitors L1071
+- function secondsFromConfig L185: Stage timeouts: above IdleModel.MAX_TIMEOUT_SECONDS (24 h) they read as 24 h.
+- function nowIso L189
+- function logEvent L193
+- function runProcess L200
+- property displaysOnCheck L226: cannot be read the screensaver launches as it always did.
+- property screensaverSkippedExitCode L227
+- function launchScreensaver L229
+- function startScreensaver L241: when one is running, and its windows are already tracked.
+- function handleScreensaverLaunchExit L247
+- function endIdleCycle L257: ignored because idledThisCycle is already false.
+- function lockSystem L266
+- function startIdleCycle L274
+- function cancelIdleCycle L297
+- function resetScreensaverWindows L314
+- function setScreensaverWindow L320
+- function handleScreensaverWindowOpened L327
+- function handleScreensaverWindowClosed L333
+- function eventParts L342
+- function adoptScreensaverWindows L350: nothing. So the open windows are read once at start and adopted.
+- function handleHyprlandEvent L369
+- property watchIdleSeconds L403: itself only exits on a key press or on losing focus.
+- property ownActionRunning L404
+- property ownActionRecent L406
+- function markOwnAction L408
+- function syncWatchMonitor L414
+- function enterAway L419
+- function endAway L430: Ends the away state without treating it as the user coming back.
+- function noteIdle L447: awaySince.
+- function scheduleAwayStages L452
+- function scheduleAwayStage L458
+- function fireAwayStandby L469
+- function fireAwaySuspend L475
+- function fireAwayHibernate L481
+- function stopScreensaver L487
+- function userReturned L494
+- function handleInput L505
+- function handleActivity L511: A monitor reported activity: `source` is its stage.
+- function handleIdleChanged L526
+- function handleWatchIdleChanged L539
+- property dpmsOffCommand L565: it a no-op.
+- property dpmsOnCommand L566
+- property screensaverStopCommand L591: it turns the monitors off.
+- function standbyDisplays L593
+- function wakeDisplays L606
+- function handleStandbyIdleChanged L612
+- property logindCall L628: at that moment so a system where it has gone since still suspends.
+- property suspendCall L629
+- function suspendSystem L634
+- function hibernateSystem L638
+- function setSuspendThenHibernate L644: same write.
+- function sleepSystem L654
+- function refreshHibernate L677: set up or removed while the shell runs.
+- function applyHibernateProbe L681
+- function handleHibernateIdleChanged L695
+- function handleSuspendIdleChanged L704
+- function stageEnabled L715
+- function stageTimeout L724
+- function stageJson L733
+- function statusJson L737
+- function mutateIdleConfig L814: (`pendingEntries`) until the reload shows it.
+- function stageStates L833: Every stage as { key: { enabled, seconds } }, for IdleModel.timeoutBounds.
+- function stageTimeoutBounds L844: is off has no neighbour limit; it is moved into range when turned on.
+- function setStageTimeout L849
+- function timeoutWhenEnabled L859: that keeps it in order with the other stage of its group.
+- function noteMoved L867: Tells the panel a stage was moved; called only once the write went through.
+- function note L871
+- function setStageEnabled L876
+- function setGatedStage L917: `extra`, when given, changes more keys in the same write.
+- function persistStayAwake L937
+- function refreshStayAwakeState L952
+- function applyShellConfigText L956
+- function refreshScreensaverToggle L968
+- function applyScreensaverOff L972
+- function applyStayAwake L980
+- function handleStockIdle L1007: this one stays paused instead of fighting them for the setting.
+- function setIdleEnabled L1023
+- function armMonitor L1055
+- function syncMonitors L1072
 
-## tests/idle-model.test.js (200 lines)
+## tests/idle-model.test.js (216 lines)
 Stage order within a group: `node --test tests/`.
 - function states L6
 - function fakeService L141: and the plugin sees the file only when `reload` runs.
@@ -316,6 +319,6 @@ Runs Service.qml's own properties, functions, timers and change handlers in
 - function serviceQml L33
 - function runService L94
 
-## tests/service.test.js (67 lines)
+## tests/service.test.js (92 lines)
 Service.qml run headless (tests/service-harness.js). Skipped without quickshell.
 - function run L11

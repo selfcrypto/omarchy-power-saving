@@ -181,8 +181,9 @@ Item {
   property var screensaverWindows: ({})
   property int screensaverWindowCount: 0
 
+  // Stage timeouts: above IdleModel.MAX_TIMEOUT_SECONDS (24 h) they read as 24 h.
   function secondsFromConfig(value, fallback) {
-    return IdleModel.secondsFromConfig(value, fallback)
+    return IdleModel.timeoutFromConfig(value, fallback)
   }
 
   function nowIso() {
@@ -838,11 +839,11 @@ Item {
     return out
   }
 
-  // Seconds `name` may be set to: { min, max }, max -1 for no limit. A stage
-  // that is off has no neighbour limit; it is moved into range when turned on.
+  // Seconds `name` may be set to: { min, max }, max at most 24 h. A stage that
+  // is off has no neighbour limit; it is moved into range when turned on.
   function stageTimeoutBounds(name) {
-    if (!stageEnabled(name)) return { min: root.minTimeoutSeconds, max: -1 }
-    return IdleModel.timeoutBounds(name, stageStates(), root.minTimeoutSeconds)
+    if (!stageEnabled(name)) return IdleModel.cappedBounds({ min: root.minTimeoutSeconds, max: -1 })
+    return IdleModel.cappedBounds(IdleModel.timeoutBounds(name, stageStates(), root.minTimeoutSeconds))
   }
 
   function setStageTimeout(name, seconds) {
@@ -1390,7 +1391,7 @@ Item {
       if (String(seconds || "") === "") return String(root.stageTimeout(name))
       if (root.setStageTimeout(name, seconds)) return "ok"
       var bounds = root.stageTimeoutBounds(name)
-      return "invalid timeout (" + (bounds.max >= 0 ? bounds.min + " s to " + bounds.max + " s" : "min " + bounds.min + " s") + ")"
+      return "invalid timeout (" + bounds.min + " s to " + bounds.max + " s)"
     }
 
     // omarchy-shell idle screensaver  → screensaver now, even with the stage off

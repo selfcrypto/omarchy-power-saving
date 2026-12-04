@@ -7,6 +7,22 @@ function secondsFromConfig(value, fallback) {
   return Math.floor(n)
 }
 
+// Longest idle timeout of any stage: 24 h, the panel's 1440 minutes. Timers
+// take milliseconds as a signed 32-bit int (about 24.8 days at most), so this
+// keeps every interval far inside it.
+var MAX_TIMEOUT_SECONDS = 86400
+
+// A stage timeout from config: invalid gives `fallback`, above the limit the limit.
+function timeoutFromConfig(value, fallback) {
+  return Math.min(secondsFromConfig(value, fallback), MAX_TIMEOUT_SECONDS)
+}
+
+// `bounds` from timeoutBounds with the 24 h limit as the upper end.
+function cappedBounds(bounds) {
+  var max = bounds.max >= 0 ? Math.min(bounds.max, MAX_TIMEOUT_SECONDS) : MAX_TIMEOUT_SECONDS
+  return { min: bounds.min, max: max }
+}
+
 function boolFromConfig(value, fallback) {
   if (value === true || value === false) return value
   if (value === "true") return true
@@ -320,6 +336,9 @@ function pendingAfterLoad(pending, fileEntry, settled) {
 if (typeof module !== "undefined") {
   module.exports = {
     secondsFromConfig: secondsFromConfig,
+    MAX_TIMEOUT_SECONDS: MAX_TIMEOUT_SECONDS,
+    timeoutFromConfig: timeoutFromConfig,
+    cappedBounds: cappedBounds,
     boolFromConfig: boolFromConfig,
     eventParts: eventParts,
     screensaverWindowsAfter: screensaverWindowsAfter,

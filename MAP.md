@@ -9,7 +9,7 @@ grep it). This file says what each file is for and where to go for a kind of cha
 |---|---|---|
 | When a stage fires, what it does | `Service.qml` (`syncMonitors`, `scheduleAwayStage`, `startIdleCycle`) | README "Behaviour" |
 | Suspend and hibernate never both on | `IdleModel.js` (`EXCLUSIVE`, `exclusiveSettings`), `Service.qml` (`mutateIdleConfig`, `setGatedStage`) | `tests/idle-model.test.js` |
-| Which stage times are allowed | `IdleModel.js` (`GROUP_ORDER`, `timeoutBounds`), `Service.qml` (`setStageTimeout`, `timeoutWhenEnabled`) | `tests/idle-model.test.js`, README "Order within a group" |
+| Which stage times are allowed | `IdleModel.js` (`GROUP_ORDER`, `timeoutBounds`, `MAX_TIMEOUT_SECONDS`, `cappedBounds`, `timeoutFromConfig`), `Service.qml` (`setStageTimeout`, `stageTimeoutBounds`, `timeoutWhenEnabled`) | `tests/idle-model.test.js`, `tests/service.test.js`, README "Order within a group" and "Configuration" |
 | Switching a stage on or off | `Service.qml` (`setStageEnabled`, `setGatedStage`) | `tests/service.test.js` |
 | How a config write lands, writes close together | `Service.qml` (`mutateIdleConfig`, `pendingEntries`, `pendingSettleTimer`, `applyShellConfigText`), `IdleModel.js` (`entryInEffect`, `pendingAfterLoad`) | `tests/idle-model.test.js`, `tests/service.test.js` |
 | Config keys and their defaults | `Service.qml` (`default*Seconds`), `IdleModel.js` (`STAGE_KEYS`, `mergedStageConfig`) | README "Configuration" |

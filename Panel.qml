@@ -118,11 +118,12 @@ Panel {
   // on. The value it shows now is always inside, so a time that is not a whole
   // minute, or out of order by hand, is shown as it is and not clamped.
   function minutesRange(key) {
-    if (!ready) return { from: 1, to: 1440 }
+    var most = IdleModel.MAX_TIMEOUT_SECONDS / 60
+    if (!ready) return { from: 1, to: most }
     var b = svc.stageTimeoutBounds(key)
     var shown = stageMinutes(key)
     var from = Math.min(shown, Math.max(1, Math.ceil(b.min / 60)))
-    var to = b.max >= 0 ? Math.max(shown, Math.floor(b.max / 60)) : 1440
+    var to = b.max >= 0 ? Math.max(shown, Math.floor(b.max / 60)) : most
     return { from: from, to: Math.max(from, to) }
   }
 

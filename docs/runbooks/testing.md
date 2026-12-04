@@ -37,7 +37,7 @@ off it is accepted, so note the old values first and put them back:
 
 ```bash
 omarchy-shell idle status
-omarchy-shell idle timeout screensaver 99999
+omarchy-shell idle timeout screensaver 9999
 ```
 
 Put the installed copy back to the released version:

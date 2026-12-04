@@ -264,9 +264,10 @@ omarchy bar set io.github.selfcrypto.power-saving suspendEnabled true
 | `hibernateEnabled` | Hibernate stage on or off | `false` |
 | `suspendThenHibernate` | Suspend, then hibernate | `false` |
 
-The minimum timeout is 10 seconds. The panel and the IPC `timeout` call keep
-the order within a group described above; values written to `shell.json` by
-hand are used as they are.
+Timeouts go from 10 seconds to 24 hours (86400 seconds). The panel and the IPC
+`timeout` call keep the order within a group described above; values written to
+`shell.json` by hand are used as they are, except that anything above 24 hours
+counts as 24 hours.
 
 A key that is missing from the entry is read from the stock `idle` block of
 `shell.json`. The first edit from the panel copies all keys onto the entry.
