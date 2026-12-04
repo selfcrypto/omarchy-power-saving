@@ -1,7 +1,8 @@
 # Testing
 
 Unit tests for the pure helpers, and service tests that run `Service.qml` headless in Quickshell
-(offscreen, temp HOME, no process, monitor or file is real; skipped when `quickshell` is missing):
+(offscreen, temp HOME, the service's processes, monitors and files are inert stand-ins; one test
+runs a real `sleep` to check the helper time limit; skipped when `quickshell` is missing):
 
 ```bash
 node --test tests/

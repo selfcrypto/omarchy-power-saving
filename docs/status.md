@@ -41,7 +41,8 @@ Budget 15 KB.
   end at 24 h in IPC, panel and config (they overflowed the 32-bit timer values); screensaver and
   lock of a running cycle are timed from `awaySince`, so a lock turned on mid-cycle fires at its time
   (`scheduleCycleStages`); DPMS requests run one step at a time and the last wins, so a wake during
-  the standby cleanup no longer ends with dark monitors (`requestDisplays`).
+  the standby cleanup no longer ends with dark monitors (`requestDisplays`); every helper runs under a
+  time limit through coreutils `timeout` (`helperSeconds`), so a hung one cannot keep input ignored.
 
 - **2026-11-22.** 1.6.1: switches have an accent track when on, own component `AccentSwitch.qml` in place of
   the shell's `ToggleSwitch`; `preview.png` shows it (switches redrawn in place). Lint and node tests

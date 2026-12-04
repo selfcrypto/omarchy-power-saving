@@ -14,6 +14,7 @@ grep it). This file says what each file is for and where to go for a kind of cha
 | How a config write lands, writes close together | `Service.qml` (`mutateIdleConfig`, `pendingEntries`, `pendingSettleTimer`, `applyShellConfigText`), `IdleModel.js` (`entryInEffect`, `pendingAfterLoad`) | `tests/idle-model.test.js`, `tests/service.test.js` |
 | Config keys and their defaults | `Service.qml` (`default*Seconds`), `IdleModel.js` (`STAGE_KEYS`, `mergedStageConfig`) | README "Configuration" |
 | Monitor standby and wake (DPMS) | `Service.qml` (`standbyDisplays`, `wakeDisplays`, `requestDisplays`, `displaysStepDone`) | `tests/service.test.js`, README "Technical notes" |
+| Commands the service runs, their time limits, own-action grace | `Service.qml` (`runProcess`, `helperSeconds`, `processExited`, `ownActionRunning`, `ownActionTimer`) | `tests/service.test.js`, README "Technical notes" |
 | An IPC call | `Service.qml` (`IpcHandler`, target `idle`) | README "IPC" |
 | The schedule at the top of the panel | `IdleSchedule.qml` | |
 | A stage row, the hero, the footer | `Panel.qml` (`StageRow`, `KeyCap`, `PanelHero`) | `preview.png` |

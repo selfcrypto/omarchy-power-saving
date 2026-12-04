@@ -322,6 +322,10 @@ Stage names for `stage` and `timeout` are `screensaver`, `standby`, `lock`,
 - Activity reported while the service starts or closes the screensaver,
   locks or turns the monitors off, and for 1.5 seconds after, is taken to be
   that action and is ignored.
+- Every command the service runs has a time limit: 30 seconds for the
+  screensaver launch, 20 for the lock, 10 for each monitor step, 120 for
+  suspend and hibernate. A command still running then is killed with
+  everything it started, so a hung one cannot keep your input ignored.
 - Your return is detected by its own idle monitor with a 0.1 second timeout
   that ignores idle inhibitors. It is armed while you are away and while a
   screensaver is up. This is also what ends the screensaver on a mouse move.

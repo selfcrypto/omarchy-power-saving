@@ -176,6 +176,20 @@ Item {
   property string displaysWanted: ""
   property string displaysStep: ""
   property bool displaysRequestQueued: false
+  // Seconds a helper started by runProcess may run, by its label. At the
+  // limit coreutils `timeout` ends the helper's whole process group (TERM,
+  // KILL 2 s later), the exit is logged as process-timeout, and an own action
+  // stops holding off activity. Each limit is several times what the command
+  // takes; the screensaver launch waits up to 5 s per monitor for its window.
+  // 0 runs a helper without a limit. This table is the one place to change
+  // for a helper meant to stay up, such as a screensaver launcher that runs
+  // until the screensaver is dismissed; such a helper must also leave
+  // ownActionRunning, or activity is ignored for as long as it runs.
+  property var helperSeconds: ({
+    "screensaver": 30, "screensaver-stop": 10, "standby-cleanup": 10, "standby-off": 10, "standby-on": 10,
+    "lock": 20, "wake": 30, "notify": 20, "disable-stock-idle": 20, "suspend": 120, "hibernate": 120
+  })
+  readonly property int defaultHelperSeconds: 30
   property bool autoDisabledStockIdle: false
   property string lastEvent: "starting"
   property string lastEventAt: ""
@@ -203,15 +217,30 @@ Item {
     console.log("omarchy idle " + root.lastEventAt + " " + root.lastEvent)
   }
 
+  function helperLimit(label) {
+    var seconds = root.helperSeconds[label]
+    return seconds === undefined ? root.defaultHelperSeconds : seconds
+  }
+
+  // Every helper runs under its limit from helperSeconds.
   function runProcess(process, label, command) {
     if (process.running) {
       logEvent("process-skip", label + " already running")
       return false
     }
+    var limit = helperLimit(label)
     logEvent("process-start", label + " " + command)
-    process.command = ["bash", "-lc", command]
+    process.command = limit > 0 ? ["timeout", "-k", "2", String(limit), "bash", "-lc", command] : ["bash", "-lc", command]
     process.running = true
     return true
+  }
+
+  // 124 and 137 are `timeout` ending a helper at its limit.
+  function processExited(label, exitCode, exitStatus) {
+    var limit = helperLimit(label)
+    if (limit > 0 && (exitCode === 124 || exitCode === 137))
+      logEvent("process-timeout", label + " killed after " + limit + " s (exitCode=" + exitCode + ")")
+    else logEvent("process-exit", label + " exitCode=" + exitCode + " status=" + exitStatus)
   }
 
   // ------------------------------------------------------ screensaver/lock
@@ -1218,14 +1247,16 @@ Item {
   // input that began meanwhile and has not paused would go unseen: a mouse
   // kept moving while the screensaver came up would never end it. So when
   // the time runs out and the watch monitor is not idle, there is input
-  // right now (within its 0.1 s), and it is acted on.
+  // right now (within its 0.1 s), and it is acted on. A helper still running
+  // then is checked again when it exits (onOwnActionRunningChanged): this
+  // grace does not follow the helper's lifetime, which helperSeconds bounds.
   Timer {
     id: ownActionTimer
     interval: 1500
     repeat: false
     onTriggered: {
-      if (root.ownActionRunning) restart()
-      else if ((root.away || root.screensaverWindowCount > 0) && root.watchMonitor && !root.watchIdle) root.handleInput("activity")
+      if (!root.ownActionRunning && (root.away || root.screensaverWindowCount > 0) && root.watchMonitor && !root.watchIdle)
+        root.handleInput("activity")
     }
   }
 
@@ -1257,21 +1288,21 @@ Item {
   Process {
     id: screensaverProcess
     onExited: function(exitCode, exitStatus) {
-      root.logEvent("process-exit", "screensaver exitCode=" + exitCode + " status=" + exitStatus)
+      root.processExited("screensaver", exitCode, exitStatus)
       root.handleScreensaverLaunchExit(exitCode)
     }
   }
   Process {
     id: screensaverStopProcess
-    onExited: function(exitCode, exitStatus) { root.logEvent("process-exit", "screensaver-stop exitCode=" + exitCode + " status=" + exitStatus) }
+    onExited: function(exitCode, exitStatus) { root.processExited("screensaver-stop", exitCode, exitStatus) }
   }
   Process {
     id: lockProcess
-    onExited: function(exitCode, exitStatus) { root.logEvent("process-exit", "lock exitCode=" + exitCode + " status=" + exitStatus) }
+    onExited: function(exitCode, exitStatus) { root.processExited("lock", exitCode, exitStatus) }
   }
   Process {
     id: wakeProcess
-    onExited: function(exitCode, exitStatus) { root.logEvent("process-exit", "wake exitCode=" + exitCode + " status=" + exitStatus) }
+    onExited: function(exitCode, exitStatus) { root.processExited("wake", exitCode, exitStatus) }
   }
   Process {
     id: notifyProcess
@@ -1279,21 +1310,21 @@ Item {
   Process {
     id: standbyOffProcess
     onExited: function(exitCode, exitStatus) {
-      root.logEvent("process-exit", "standby-" + root.displaysStep + " exitCode=" + exitCode + " status=" + exitStatus)
+      root.processExited("standby-" + root.displaysStep, exitCode, exitStatus)
       root.displaysStepDone()
     }
   }
   Process {
     id: standbyOnProcess
     onExited: function(exitCode, exitStatus) {
-      root.logEvent("process-exit", "standby-on exitCode=" + exitCode + " status=" + exitStatus)
+      root.processExited("standby-on", exitCode, exitStatus)
       root.displaysStepDone()
     }
   }
   Process {
     id: stockIdleDisableProcess
     onExited: function(exitCode, exitStatus) {
-      root.logEvent("process-exit", "disable-stock-idle exitCode=" + exitCode + " status=" + exitStatus)
+      root.processExited("disable-stock-idle", exitCode, exitStatus)
       if (exitCode === 0) {
         root.runProcess(notifyProcess, "notify",
           "omarchy-notification-send -g 󰒲 'Power Saving is on' 'The stock idle service (omarchy.idle) was disabled; this plugin replaces it.'")
@@ -1305,11 +1336,11 @@ Item {
   }
   Process {
     id: suspendProcess
-    onExited: function(exitCode, exitStatus) { root.logEvent("process-exit", "suspend exitCode=" + exitCode + " status=" + exitStatus) }
+    onExited: function(exitCode, exitStatus) { root.processExited("suspend", exitCode, exitStatus) }
   }
   Process {
     id: hibernateProcess
-    onExited: function(exitCode, exitStatus) { root.logEvent("process-exit", "hibernate exitCode=" + exitCode + " status=" + exitStatus) }
+    onExited: function(exitCode, exitStatus) { root.processExited("hibernate", exitCode, exitStatus) }
   }
   Process {
     id: screensaverAdoptProbe

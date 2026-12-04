@@ -195,3 +195,58 @@ test("standby, wake and standby again during the cleanup end with the monitors o
   `)
   assert.deepStrictEqual(r, { onRan: false, commands: ["off"], onDuringOff: false, onAfterOff: true })
 })
+
+// Finding 5 of the Codex review: a helper that never returns.
+test("every helper runs under its time limit", { skip }, () => {
+  const r = run(`
+    runProcess(screensaverProcess, "screensaver", "true")
+    runProcess(lockProcess, "lock", "true")
+    runProcess(suspendProcess, "suspend", "true")
+    runProcess(notifyProcess, "something-new", "true")
+    result("commands", [screensaverProcess.command, lockProcess.command, suspendProcess.command, notifyProcess.command])
+    done()
+  `)
+  assert.deepStrictEqual(r.commands, [
+    ["timeout", "-k", "2", "30", "bash", "-lc", "true"],
+    ["timeout", "-k", "2", "20", "bash", "-lc", "true"],
+    ["timeout", "-k", "2", "120", "bash", "-lc", "true"],
+    ["timeout", "-k", "2", "30", "bash", "-lc", "true"]
+  ])
+})
+
+test("a hung helper is killed at its limit", { skip }, () => {
+  const r = run(`
+    // A real process this time: the limit is enforced by the command itself.
+    var hung = Qt.createQmlObject("import Quickshell.Io; Process {}", root)
+    helperSeconds = Object.assign({}, helperSeconds, { "screensaver": 1 })
+    runProcess(hung, "screensaver", "sleep 6")
+    after(500, function() { result("runningAt500", hung.running) })
+    after(1700, function() { result("runningAt1700", hung.running); done() })
+  `)
+  assert.deepStrictEqual(r, { runningAt500: true, runningAt1700: false })
+})
+
+test("activity held off by a running helper ends the away state once it is killed", { skip }, () => {
+  const r = run(`
+    config({ screensaver: 150, lock: 300, lockEnabled: true })
+    noteIdle(150)
+    startIdleCycle()
+    // The launch never returns: input is taken to be the launch while it runs.
+    handleActivity("watch")
+    result("awayWhileRunning", away)
+    after(1700, function() {
+      // The 1.5 s grace is over and does not follow the helper's lifetime.
+      result("graceAfter1700", ownActionTimer.running)
+      result("heldOff", ownActionRecent)
+      // timeout kills it at its limit; the stand-in exits here.
+      screensaverProcess.running = false
+      if (typeof processExited === "function") processExited("screensaver", 124, 0)
+      after(1700, function() {
+        result("awayAfterKill", away)
+        result("lockTimer", lockTimer.running)
+        done()
+      })
+    })
+  `)
+  assert.deepStrictEqual(r, { awayWhileRunning: true, graceAfter1700: false, heldOff: true, awayAfterKill: false, lockTimer: false })
+})

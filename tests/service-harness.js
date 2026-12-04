@@ -2,6 +2,8 @@
 // a headless Quickshell. Processes, idle monitors and file views are inert
 // stand-ins, HOME is a temp folder, and the host writer is a fake that keeps
 // the entry it was given. Nothing here can lock, suspend or touch the displays.
+// A stand-in process only records `command` and `running`; a test ends a run
+// by setting `running` false and calling what the real onExited would.
 //
 // `runService(body)` runs `body` (QML JavaScript) once the service is up and
 // returns { code, output, results }. In `body`:
@@ -42,7 +44,8 @@ function serviceQml(body) {
   const stubs = processes.map(id => `  QtObject { id: ${id}; property bool running: false; property var command: [] }`)
     .concat(fileViews.map(id => `  QtObject { id: ${id}; property int reloads: 0; function reload() { reloads++; root.stubReload("${id}") } }`))
     .join("\n")
-  const ownActions = (source.match(/^  readonly property (?:bool ownAction\w+|real watchIdleSeconds):.*$/gm) || []).join("\n")
+  // With their continuation lines (indented deeper).
+  const ownActions = (source.match(/^  readonly property (?:bool ownAction\w+|real watchIdleSeconds):.*(?:\n    .*)*$/gm) || []).join("\n")
   const scaffold = `
   Component { id: monitorComponent
     QtObject {
