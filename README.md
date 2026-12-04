@@ -342,6 +342,9 @@ Stage names for `stage` and `timeout` are `screensaver`, `standby`, `lock`,
 - The screensaver is closed before the DPMS off. Its exit restores the cursor
   through a Hyprland config keyword, and that makes Hyprland turn the
   monitors back on.
+- Monitor off and on requests run one at a time, and the last one asked for
+  wins. A wake that comes while the screensaver is still closing cancels the
+  off.
 - Omarchy's `omarchy-sleep-lock.service` also locks on suspend, whatever the
   lock stage is set to.
 - The stock coffee cup indicator in `omarchy.indicators` follows this plugin,

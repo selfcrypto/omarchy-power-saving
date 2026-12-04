@@ -170,6 +170,12 @@ Item {
   property bool suspendFiredThisAway: false
   property bool hibernateFiredThisAway: false
   property bool standbyActive: false
+  // DPMS requests run one step at a time (requestDisplays): the state last
+  // asked for ("off" or "on"), the step in flight ("cleanup", "off", "on" or
+  // ""), and whether a request came in while it ran.
+  property string displaysWanted: ""
+  property string displaysStep: ""
+  property bool displaysRequestQueued: false
   property bool autoDisabledStockIdle: false
   property string lastEvent: "starting"
   property string lastEventAt: ""
@@ -567,9 +573,10 @@ Item {
   // Monitors also come back on their own on key press or mouse move
   // (misc.key_press_enables_dpms and misc.mouse_move_enables_dpms are on in
   // Omarchy's defaults), but a wake from anywhere else would leave a black
-  // desktop, so activity turns them on explicitly too. Off and on run in their
-  // own processes: a still-running "off" must never make the "on" that follows
-  // it a no-op.
+  // desktop, so activity turns them on explicitly too. Off and on run one
+  // step at a time and the latest request wins (requestDisplays): an "on"
+  // dispatched while an older "off" was still in its screensaver cleanup was
+  // overtaken by that off, leaving the monitors dark with standbyActive false.
   readonly property string dpmsOffCommand: "hyprctl eval 'hl.dispatch(hl.dsp.dpms({action = \"off\"}))'"
   readonly property string dpmsOnCommand: "hyprctl eval 'hl.dispatch(hl.dsp.dpms({action = \"on\"}))'"
 
@@ -591,10 +598,10 @@ Item {
   // are forgotten first so the closewindow events that follow do not read as
   // the user dismissing it; the pending lock keeps its timer. The kill is
   // the one omarchy-system-lock does, a no-op when nothing is running, and it
-  // runs in the same shell *ahead of* the DPMS off: omarchy-screensaver's
+  // runs as the step *ahead of* the DPMS off: omarchy-screensaver's
   // exit handler restores the cursor through a Hyprland config keyword, and a
   // config change has Hyprland re-apply monitor state, which switches DPMS
-  // back on. So the shell waits for the screensaver scripts to be gone before
+  // back on. So the service waits for the screensaver scripts to be gone before
   // it turns the monitors off.
   readonly property string screensaverStopCommand: "pkill -x ttfx 2>/dev/null || true; timeout 1s pidwait -x ttfx 2>/dev/null || true; pkill -f '[o]rg.omarchy.screensaver' 2>/dev/null || true; timeout 2s pidwait -f '[o]marchy-screensaver$' 2>/dev/null || true"
 
@@ -608,13 +615,44 @@ Item {
     root.screensaverStartedThisCycle = false
     resetScreensaverWindows()
     logEvent("screensaver-stop", "standby (windows=" + tracked + ")")
-    runProcess(standbyOffProcess, "standby-off", root.screensaverStopCommand + "; " + root.dpmsOffCommand)
+    requestDisplays("off")
   }
 
   function wakeDisplays(reason) {
     root.standbyActive = false
     logEvent("standby", "displays on (" + (reason || "requested") + ")")
-    runProcess(standbyOnProcess, "standby-on", root.dpmsOnCommand)
+    requestDisplays("on")
+  }
+
+  // One DPMS step in flight, and on its end the state asked for last is
+  // applied. Off is two steps in standbyOffProcess, the screensaver cleanup
+  // and then the dispatch, so a wake during the cleanup skips the off; on is
+  // one step in standbyOnProcess.
+  function requestDisplays(state) {
+    root.displaysWanted = state
+    if (root.displaysStep !== "") {
+      root.displaysRequestQueued = true
+      logEvent("standby-queued", state + " after " + root.displaysStep)
+      return
+    }
+    runDisplaysStep(state === "off" ? "cleanup" : "on")
+  }
+
+  function runDisplaysStep(step) {
+    root.displaysStep = step
+    var started = step === "on" ? runProcess(standbyOnProcess, "standby-on", root.dpmsOnCommand)
+      : runProcess(standbyOffProcess, "standby-" + step, step === "cleanup" ? root.screensaverStopCommand : root.dpmsOffCommand)
+    if (!started) root.displaysStep = ""
+  }
+
+  // The step's process exited.
+  function displaysStepDone() {
+    var finished = root.displaysStep
+    var queued = root.displaysRequestQueued
+    root.displaysStep = ""
+    root.displaysRequestQueued = false
+    if (finished === "cleanup" && root.displaysWanted === "off") runDisplaysStep("off")
+    else if (finished === "cleanup" || queued) runDisplaysStep(root.displaysWanted === "off" ? "cleanup" : "on")
   }
 
   function handleStandbyIdleChanged() {
@@ -1240,11 +1278,17 @@ Item {
   }
   Process {
     id: standbyOffProcess
-    onExited: function(exitCode, exitStatus) { root.logEvent("process-exit", "standby-off exitCode=" + exitCode + " status=" + exitStatus) }
+    onExited: function(exitCode, exitStatus) {
+      root.logEvent("process-exit", "standby-" + root.displaysStep + " exitCode=" + exitCode + " status=" + exitStatus)
+      root.displaysStepDone()
+    }
   }
   Process {
     id: standbyOnProcess
-    onExited: function(exitCode, exitStatus) { root.logEvent("process-exit", "standby-on exitCode=" + exitCode + " status=" + exitStatus) }
+    onExited: function(exitCode, exitStatus) {
+      root.logEvent("process-exit", "standby-on exitCode=" + exitCode + " status=" + exitStatus)
+      root.displaysStepDone()
+    }
   }
   Process {
     id: stockIdleDisableProcess

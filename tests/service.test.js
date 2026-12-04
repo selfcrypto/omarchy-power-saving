@@ -154,3 +154,44 @@ test("turning lock on while the user is here starts nothing", { skip }, () => {
   `)
   assert.deepStrictEqual(r, { lockTimer: false, screensaverTimer: false, lockRun: 0, away: false })
 })
+
+// Finding 3 of the Codex review: DPMS steps in order, the latest request wins.
+// A step "exits" here by clearing the stand-in's running and calling the exit handler's function.
+test("a wake during the standby cleanup skips the off and leaves the monitors on", { skip }, () => {
+  const r = run(`
+    function finish(process) { process.running = false; displaysStepDone() }
+    standbyDisplays("test")
+    result("first", standbyOffProcess.command.join(" ").indexOf("pkill") >= 0)
+    wakeDisplays("test wake")
+    result("onEarly", standbyOnProcess.running)
+    finish(standbyOffProcess)
+    result("offAfterCleanup", standbyOffProcess.running)
+    result("onAfterCleanup", standbyOnProcess.running)
+    finish(standbyOnProcess)
+    result("idle", displaysStep)
+    result("standbyActive", standbyActive)
+    done()
+  `)
+  assert.deepStrictEqual(r, { first: true, onEarly: false, offAfterCleanup: false, onAfterCleanup: true, idle: "", standbyActive: false })
+})
+
+test("standby, wake and standby again during the cleanup end with the monitors off", { skip }, () => {
+  const r = run(`
+    function finish(process) { process.running = false; displaysStepDone() }
+    var commands = []
+    standbyDisplays("test")
+    wakeDisplays("test wake")
+    standbyDisplays("test again")
+    finish(standbyOffProcess)
+    commands.push(standbyOffProcess.command.join(" ").indexOf("dpms") >= 0 ? "off" : "?")
+    result("onRan", standbyOnProcess.running)
+    // A wake while the off dispatch runs is applied after it.
+    wakeDisplays("late wake")
+    result("onDuringOff", standbyOnProcess.running)
+    finish(standbyOffProcess)
+    result("onAfterOff", standbyOnProcess.running)
+    result("commands", commands)
+    done()
+  `)
+  assert.deepStrictEqual(r, { onRan: false, commands: ["off"], onDuringOff: false, onAfterOff: true })
+})
