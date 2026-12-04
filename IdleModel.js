@@ -297,6 +297,23 @@ function stageSettingsFor(entrySettings, stageConfig) {
   return out
 }
 
+// Entries this service wrote that shell.json has not shown yet, oldest first.
+// The host replaces the whole entry on every write, so each write starts from
+// the newest of them, not from the last file reload.
+function entryInEffect(fileEntry, pending) {
+  return pending && pending.length ? pending[pending.length - 1] : (fileEntry || {})
+}
+
+// After a reload: the file showing one of the pending entries drops it and
+// every older one. The file showing none of them is an outside edit, and it wins.
+function pendingAfterLoad(pending, fileEntry) {
+  var list = pending || []
+  var seen = JSON.stringify(fileEntry || {})
+  for (var i = list.length - 1; i >= 0; i--)
+    if (JSON.stringify(list[i]) === seen) return list.slice(i + 1)
+  return []
+}
+
 if (typeof module !== "undefined") {
   module.exports = {
     secondsFromConfig: secondsFromConfig,
@@ -326,6 +343,8 @@ if (typeof module !== "undefined") {
     STAGE_KEYS: STAGE_KEYS,
     barEntrySettings: barEntrySettings,
     mergedStageConfig: mergedStageConfig,
-    stageSettingsFor: stageSettingsFor
+    stageSettingsFor: stageSettingsFor,
+    entryInEffect: entryInEffect,
+    pendingAfterLoad: pendingAfterLoad
   }
 }

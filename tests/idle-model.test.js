@@ -135,3 +135,53 @@ test("then hibernate goes off with suspend, string values included", () => {
     { suspendEnabled: true, suspendThenHibernate: true })
   assert.deepStrictEqual(M.exclusiveSettings({ hibernateEnabled: true }, true), { hibernateEnabled: true })
 })
+
+// The service as Service.qml writes it: the host replaces the whole entry,
+// and the plugin sees the file only when `reload` runs.
+function fakeService(entry, canHibernate) {
+  const s = { file: Object.assign({}, entry), pending: [] }
+  s.entry = () => M.entryInEffect(s.file, s.pending)
+  s.write = (mutate) => {
+    const current = s.entry()
+    const next = M.stageSettingsFor(current, M.mergedStageConfig(current, {}))
+    mutate(next)
+    M.exclusiveSettings(next, canHibernate)
+    s.host = Object.assign({}, next)
+    s.pending = s.pending.concat([next])
+  }
+  s.reload = (fileEntry) => {
+    s.file = Object.assign({}, fileEntry || s.host)
+    s.pending = M.pendingAfterLoad(s.pending, s.file)
+  }
+  return s
+}
+
+test("two writes before the reload keep both changes", () => {
+  const s = fakeService({ lockEnabled: true, lock: 300, suspendEnabled: true, suspend: 1800 }, false)
+  s.write(idle => { idle.lockEnabled = false })
+  s.write(idle => { idle.suspendEnabled = false })
+  assert.deepStrictEqual(s.host, { lockEnabled: false, lock: 300, suspendEnabled: false, suspend: 1800 })
+  s.reload()
+  assert.deepStrictEqual(s.entry(), { lockEnabled: false, lock: 300, suspendEnabled: false, suspend: 1800 })
+  assert.deepStrictEqual(s.pending, [])
+})
+
+test("a reload of the first write keeps the second in effect", () => {
+  const s = fakeService({ lock: 300 }, false)
+  s.write(idle => { idle.lock = 120 })
+  const first = s.host
+  s.write(idle => { idle.standby = 600 })
+  s.reload(first)
+  assert.deepStrictEqual(s.entry(), { lock: 120, standby: 600 })
+  assert.strictEqual(s.pending.length, 1)
+  s.reload()
+  assert.deepStrictEqual(s.pending, [])
+})
+
+test("an outside edit of the entry wins over pending writes", () => {
+  const s = fakeService({ lock: 300 }, false)
+  s.write(idle => { idle.lock = 120 })
+  s.reload({ lock: 900 })
+  assert.deepStrictEqual(s.entry(), { lock: 900 })
+  assert.deepStrictEqual(s.pending, [])
+})

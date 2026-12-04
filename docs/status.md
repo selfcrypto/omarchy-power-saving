@@ -21,12 +21,7 @@ Budget 15 KB.
    interactive and polkit allows ignoring a lock with an admin password, so it may prompt
    instead of being refused. The README claim was removed until this is tested (needs a real
    suspend; mind the short-suspend NVMe issue).
-3. Config writes close together can lose the first: `mutateIdleConfig` rebuilds the entry from the
-   last file reload, so a second write before the reload (stepper commit, then a switch click on
-   another stage within a fraction of a second) overwrites the first. `setGatedStage` already
-   writes switch and timeout of one stage together. Fix: keep a pending entry in the service and
-   apply each mutation onto it until the reload matches. Found by the Fable review, 2026-10-22.
-4. `IdleModel.timespanSeconds` does not know `month`, `y` or `infinity`; such a `HibernateDelaySec`
+3. `IdleModel.timespanSeconds` does not know `month`, `y` or `infinity`; such a `HibernateDelaySec`
    shows as the 2 h default.
 
 ## Standing facts
@@ -36,6 +31,11 @@ Budget 15 KB.
 - Only the keyboard wakes the PC from suspend (kernel USB wakeup, udev rule), not the plugin.
 
 ## Done
+
+- **2026-12-04.** Config writes close together keep every change (marketplace review of 1.6.1, branch
+  `fix/settings-write-race`, not merged): `mutateIdleConfig` builds on the last entry it wrote until
+  the file reload shows it (`pendingEntries`, `IdleModel.entryInEffect`, `pendingAfterLoad`). Node tests
+  pass; live check in the shell pending.
 
 - **2026-11-22.** 1.6.1: switches have an accent track when on, own component `AccentSwitch.qml` in place of
   the shell's `ToggleSwitch`; `preview.png` shows it (switches redrawn in place). Lint and node tests

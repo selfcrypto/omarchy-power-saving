@@ -126,3 +126,8 @@ Titles are never changed once cited from another file.
 **Decision.** For the accent switch, `preview.png` keeps the earlier capture and only its on switches were redrawn in place (accent `#7aa2f7` track, `#1a1b26` knob, the capture's Tokyo Night colors, same size and position).
 **Why.** Nothing else in the panel changed, and a new capture needs the old theme and the demo state again.
 **Alternative rejected.** A full recapture: same picture, at the cost of a theme switch and demo setup on Kike's desktop.
+
+## 2026-12-04 · Config writes build on the last entry written
+**Decision.** `mutateIdleConfig` keeps every entry it wrote that the file has not shown yet (`pendingEntries`). The newest is the entry in effect for reads and for the next write. A reload that shows one of them drops it and the older ones; a reload that shows none of them is an outside edit, and the file wins.
+**Why.** The host replaces the whole entry on each write and the plugin sees the file only after an async reload, so a second write in that window started from the old entry and undid the first. Raised by the marketplace review of 1.6.1, listed since the Fable review of 2026-10-22.
+**Alternative rejected.** A queue with one write in flight: every caller checks bounds and answers from current state synchronously (panel, IPC), so queued writes would need re-evaluation and async answers, and reads would stay stale until the reload.

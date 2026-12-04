@@ -84,8 +84,12 @@ Item {
     : (shell && shell.shellConfig && shell.shellConfig.idle ? shell.shellConfig.idle
     : (shell && shell.idleConfig ? shell.idleConfig : ({})))
   // This plugin's own settings, inline on its bar entry in the layout.
-  readonly property var entrySettings: IdleModel.barEntrySettings(
+  readonly property var fileEntrySettings: IdleModel.barEntrySettings(
     fileConfig && IdleModel.isObject(fileConfig.bar) ? fileConfig.bar : (shell ? shell.barConfig : null), pluginId)
+  // Entries written but not yet seen in the file, oldest first. Until the
+  // reload shows them the newest is in effect, so a second write keeps the first.
+  property var pendingEntries: []
+  readonly property var entrySettings: IdleModel.entryInEffect(fileEntrySettings, pendingEntries)
   readonly property var stageConfig: IdleModel.mergedStageConfig(entrySettings, idleConfig)
   readonly property int screensaverTimeoutSeconds: secondsFromConfig(stageConfig.screensaver, defaultScreensaverSeconds)
   readonly property int lockTimeoutSeconds: secondsFromConfig(stageConfig.lock, defaultLockSeconds)
@@ -801,8 +805,9 @@ Item {
   // settings of this plugin's bar entry: the one config a scoped plugin may
   // write, and the same thing `omarchy bar set` edits. The entry is written
   // whole, so every stage key lands on it the first time and the stock `idle`
-  // block stops mattering. The host pushes the new layout back into
-  // `shell.barConfig`, which is what re-arms the monitors.
+  // block stops mattering. The host replaces the whole entry, and the file
+  // reload comes later, so `next` starts from the last entry written here
+  // (`pendingEntries`) until the reload shows it.
   function mutateIdleConfig(label, mutate) {
     if (!root.shell || typeof root.shell.updateEntryInline !== "function") {
       logEvent("config-write-skipped", label + " (no shell)")
@@ -814,7 +819,9 @@ Item {
     if (JSON.stringify(next) === JSON.stringify(root.entrySettings)) return true
     var written = root.shell.updateEntryInline(root.pluginId, next)
     logEvent(written === false ? "config-write-rejected" : "config", label)
-    return written !== false
+    if (written === false) return false
+    root.pendingEntries = root.pendingEntries.concat([next])
+    return true
   }
 
   // Every stage as { key: { enabled, seconds } }, for IdleModel.timeoutBounds.
@@ -898,8 +905,8 @@ Item {
     return false
   }
 
-  // Standby, lock, suspend and hibernate: switch and timeout in one config write, since
-  // a second write would start from config that has not reloaded yet.
+  // Standby, lock, suspend and hibernate: switch and timeout in one config write,
+  // so the monitors re-arm once.
   // Turning suspend or hibernate on turns the other off in the same write.
   // `extra`, when given, changes more keys in the same write.
   function setGatedStage(name, enabled, extra) {
@@ -947,6 +954,7 @@ Item {
     } catch (error) {
     }
     root.fileConfig = parsed
+    root.pendingEntries = IdleModel.pendingAfterLoad(root.pendingEntries, root.fileEntrySettings)
   }
 
   function refreshScreensaverToggle() {
@@ -1294,7 +1302,7 @@ Item {
     watchChanges: true
     printErrors: false
     onLoaded: root.applyShellConfigText(text())
-    onLoadFailed: function(error) { root.fileConfig = null }
+    onLoadFailed: function(error) { root.applyShellConfigText("") }
     onFileChanged: reload()
   }
 
@@ -1345,7 +1353,7 @@ Item {
       if (!IdleModel.isStage(name)) return "unknown stage: " + name
       var act = String(action || "status")
       if (act !== "on" && act !== "off" && act !== "toggle" && act !== "status") return "unknown action: " + act
-      // Config reloads after this returns, so a written change answers with the state asked for.
+      // A written change answers with the state asked for, as the pending entry already does.
       if (act !== "status") {
         var want = act === "toggle" ? !root.stageEnabled(name) : act === "on"
         if (root.setStageEnabled(name, want)) return want ? "on" : "off"
