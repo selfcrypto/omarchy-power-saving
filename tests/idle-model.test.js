@@ -139,7 +139,7 @@ test("then hibernate goes off with suspend, string values included", () => {
 // The service as Service.qml writes it: the host replaces the whole entry,
 // and the plugin sees the file only when `reload` runs.
 function fakeService(entry, canHibernate) {
-  const s = { file: Object.assign({}, entry), pending: [], baseline: null }
+  const s = { file: Object.assign({}, entry), pending: [] }
   s.entry = () => M.entryInEffect(s.file, s.pending)
   s.write = (mutate) => {
     const current = s.entry()
@@ -147,14 +147,13 @@ function fakeService(entry, canHibernate) {
     mutate(next)
     M.exclusiveSettings(next, canHibernate)
     s.host = Object.assign({}, next)
-    if (!s.pending.length) s.baseline = s.file
-    s.pending = s.pending.concat([next])
+    const change = M.entryChanges(current, next)
+    if (change) s.pending = s.pending.concat([change])
   }
   s.reload = (fileEntry) => {
     s.file = Object.assign({}, fileEntry || s.host)
-    const after = M.pendingAfterLoad(s.pending, s.file, s.baseline)
+    const after = M.pendingAfterLoad(s.pending, s.file)
     s.pending = after.pending
-    s.baseline = after.baseline
     return after.outcome
   }
   return s
@@ -207,14 +206,40 @@ test("after a partial reload the shown entry is the new baseline", () => {
   const a = s.host
   s.write(idle => { idle.lock = 600 })
   assert.strictEqual(s.reload(a), "partial")
-  assert.deepStrictEqual(s.baseline, a)
+  assert.deepStrictEqual(s.pending, [{ changes: { lock: 600 }, before: { lock: 300 } }])
   // The same file read again: the second write is still on its way.
   assert.strictEqual(s.reload(a), "in-transit")
   assert.strictEqual(s.entry().lock, 600)
-  // The entry from before both writes is not the baseline any more: an outside edit.
+  // The value from before both writes is not in transit any more: an outside edit.
   assert.strictEqual(s.reload({ lock: 900 }), "outside")
   assert.deepStrictEqual(s.pending, [])
   assert.strictEqual(s.entry().lock, 900)
+})
+
+// Marketplace review of 1.6.2: a key changed elsewhere before the plugin read it.
+test("a key changed elsewhere is kept by the plugin's pending writes", () => {
+  const s = fakeService({ lockEnabled: true, lock: 300, suspendEnabled: false }, false)
+  s.write(idle => { idle.lock = 600 })
+  // The host lost the write and `omarchy bar set` then turned lock off.
+  assert.strictEqual(s.reload({ lockEnabled: false, lock: 300, suspendEnabled: false }), "in-transit")
+  assert.deepStrictEqual(s.entry(), { lockEnabled: false, lock: 600, suspendEnabled: false })
+  s.write(idle => { idle.suspendEnabled = true })
+  assert.deepStrictEqual(s.host, { lockEnabled: false, lock: 600, suspendEnabled: true })
+})
+
+test("an outside edit of a pending key wins for that key only", () => {
+  const s = fakeService({ lock: 300, standby: 600 }, false)
+  s.write(idle => { idle.lock = 120; idle.standby = 900 })
+  assert.strictEqual(s.reload({ lock: 450, standby: 600 }), "partial")
+  assert.deepStrictEqual(s.entry(), { lock: 450, standby: 900 })
+  assert.strictEqual(s.reload({ lock: 450, standby: 900 }), "acknowledged")
+  assert.deepStrictEqual(s.pending, [])
+})
+
+test("a write only carries the keys it changes", () => {
+  assert.strictEqual(M.entryChanges({ lock: 300 }, { lock: 300 }), null)
+  assert.deepStrictEqual(M.entryChanges({ lock: 300, x: 1 }, { lock: 600 }),
+    { changes: { lock: 600 }, before: { lock: 300 } })
 })
 
 test("a stage timeout is at most 24 h, and its milliseconds fit a timer", () => {

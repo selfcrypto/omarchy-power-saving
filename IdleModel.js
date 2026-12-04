@@ -313,34 +313,103 @@ function stageSettingsFor(entrySettings, stageConfig) {
   return out
 }
 
-// Entries this service wrote that shell.json has not shown yet, oldest first.
-// The host replaces the whole entry on every write, so each write starts from
-// the newest of them, not from the last file reload. The host writes the
-// file asynchronously, so a reload can still show the entry from before.
-function entryInEffect(fileEntry, pending) {
-  return pending && pending.length ? pending[pending.length - 1] : (fileEntry || {})
+function sameValue(a, b) {
+  return JSON.stringify(a) === JSON.stringify(b)
 }
 
-// After a reload, what is still pending. `baseline` is the entry the file
-// showed when the oldest pending write was issued. Returns
-// { pending, baseline, outcome }, outcome being one of:
-//   "acknowledged"  the file shows the newest pending entry: every write landed
-//   "partial"       it shows an earlier one: that one and the older ones landed,
-//                   the later ones are in transit and the shown one is the new baseline
-//   "in-transit"    it still shows the baseline: nothing landed yet, all stay pending
-//   "outside"       it shows something else: an outside edit, and the file wins
-//   "none"          nothing was pending
-function pendingAfterLoad(pending, fileEntry, baseline) {
-  var list = pending || []
-  if (!list.length) return { pending: [], baseline: null, outcome: "none" }
-  var seen = JSON.stringify(fileEntry || {})
-  for (var i = list.length - 1; i >= 0; i--) {
-    if (JSON.stringify(list[i]) !== seen) continue
-    if (i === list.length - 1) return { pending: [], baseline: null, outcome: "acknowledged" }
-    return { pending: list.slice(i + 1), baseline: list[i], outcome: "partial" }
+// The keys a write sets: `next` against the entry in effect when it was built.
+// Returns { changes, before } (new and old value of each key that differs),
+// or null when the write changes nothing. A key `next` leaves out is not a
+// change: the write only ever adds or sets keys.
+function entryChanges(current, next) {
+  var changes = {}
+  var before = {}
+  var count = 0
+  for (var key in next || {}) {
+    var old = current ? current[key] : undefined
+    if (sameValue(old, next[key])) continue
+    changes[key] = next[key]
+    before[key] = old
+    count++
   }
-  if (JSON.stringify(baseline || {}) === seen) return { pending: list, baseline: baseline, outcome: "in-transit" }
-  return { pending: [], baseline: null, outcome: "outside" }
+  return count ? { changes: changes, before: before } : null
+}
+
+// The entry in effect: the file's entry with the keys of every write this
+// service made that the file has not shown yet, oldest first. A key changed
+// elsewhere (`omarchy bar set`, an editor) and not set by a pending write is
+// the file's.
+function entryInEffect(fileEntry, pending) {
+  var out = {}
+  for (var key in fileEntry || {}) out[key] = fileEntry[key]
+  var list = pending || []
+  for (var i = 0; i < list.length; i++)
+    for (var changed in list[i].changes) out[changed] = list[i].changes[changed]
+  return out
+}
+
+// After a reload, what is still pending, key by key. For each key the pending
+// writes set, the values it went through are the one before the oldest write
+// and each write's value. The file shows:
+//   the newest value      the key landed
+//   an earlier value      the writes up to that one landed, the later ones are
+//                         in transit (the host writes the file asynchronously)
+//   any other value       an outside edit of that key, and the file wins for it
+// Returns { pending, outcome, outside }, outside being the keys edited
+// elsewhere, outcome one of:
+//   "acknowledged"  every key landed
+//   "partial"       some keys or writes landed or were edited elsewhere, others are in transit
+//   "in-transit"    nothing changed: all stay pending
+//   "outside"       nothing is left pending and at least one key was edited elsewhere
+//   "none"          nothing was pending
+function pendingAfterLoad(pending, fileEntry) {
+  var list = pending || []
+  if (!list.length) return { pending: [], outcome: "none", outside: [] }
+  var file = fileEntry || {}
+  var chains = {}
+  var order = []
+  for (var i = 0; i < list.length; i++) {
+    for (var key in list[i].changes) {
+      if (!chains[key]) {
+        chains[key] = { values: [list[i].before[key]], writes: [] }
+        order.push(key)
+      }
+      chains[key].values.push(list[i].changes[key])
+      chains[key].writes.push(i)
+    }
+  }
+  // drop[i][key]: the key no longer pending in write i.
+  var drop = list.map(function() { return {} })
+  var outside = []
+  for (var k = 0; k < order.length; k++) {
+    var name = order[k]
+    var chain = chains[name]
+    var shown = -1
+    for (var v = chain.values.length - 1; v >= 0; v--) {
+      if (sameValue(chain.values[v], file[name])) { shown = v; break }
+    }
+    // Values 1..n are the writes' values: shown = j means writes 0..j-1 of this key landed.
+    var landedUpTo = shown < 0 ? chain.writes.length : shown
+    if (shown < 0) outside.push(name)
+    for (var w = 0; w < landedUpTo; w++) drop[chain.writes[w]][name] = true
+  }
+  var next = []
+  var changedAny = false
+  for (var p = 0; p < list.length; p++) {
+    var changes = {}
+    var before = {}
+    var count = 0
+    for (var c in list[p].changes) {
+      if (drop[p][c]) { changedAny = true; continue }
+      changes[c] = list[p].changes[c]
+      before[c] = list[p].before[c]
+      count++
+    }
+    if (count) next.push({ changes: changes, before: before })
+  }
+  var outcome = !next.length ? (outside.length ? "outside" : "acknowledged")
+    : (changedAny ? "partial" : "in-transit")
+  return { pending: next, outcome: outcome, outside: outside }
 }
 
 if (typeof module !== "undefined") {
@@ -376,6 +445,7 @@ if (typeof module !== "undefined") {
     barEntrySettings: barEntrySettings,
     mergedStageConfig: mergedStageConfig,
     stageSettingsFor: stageSettingsFor,
+    entryChanges: entryChanges,
     entryInEffect: entryInEffect,
     pendingAfterLoad: pendingAfterLoad
   }

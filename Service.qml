@@ -86,16 +86,15 @@ Item {
   // This plugin's own settings, inline on its bar entry in the layout.
   readonly property var fileEntrySettings: IdleModel.barEntrySettings(
     fileConfig && IdleModel.isObject(fileConfig.bar) ? fileConfig.bar : (shell ? shell.barConfig : null), pluginId)
-  // Entries written but not yet seen in the file, oldest first. Until the
-  // reload shows them the newest is in effect, so a second write keeps the first.
-  // pendingBaseline is the entry the file showed when the oldest of them was
-  // written: a reload still showing it means the write has not landed yet.
-  // Unconfirmed writes are issued again (pendingSettleTimer, retryPendingWrite).
-  property var pendingEntries: []
-  property var pendingBaseline: null
+  // Writes not yet seen in the file, oldest first, each as the keys it set
+  // ({ changes, before }, IdleModel.entryChanges). The entry in effect is the
+  // file's with these keys on top, so a second write keeps the first and a key
+  // changed elsewhere meanwhile is kept too. Unconfirmed writes are issued
+  // again (pendingSettleTimer, retryPendingWrite).
+  property var pendingWrites: []
   property int pendingRetries: 0
   readonly property int pendingRetryLimit: 3
-  readonly property var entrySettings: IdleModel.entryInEffect(fileEntrySettings, pendingEntries)
+  readonly property var entrySettings: IdleModel.entryInEffect(fileEntrySettings, pendingWrites)
   readonly property var stageConfig: IdleModel.mergedStageConfig(entrySettings, idleConfig)
   readonly property int screensaverTimeoutSeconds: secondsFromConfig(stageConfig.screensaver, defaultScreensaverSeconds)
   readonly property int lockTimeoutSeconds: secondsFromConfig(stageConfig.lock, defaultLockSeconds)
@@ -922,55 +921,71 @@ Item {
 
   // Writes go through the shell's own shell.json writer, as the inline
   // settings of this plugin's bar entry: the one config a scoped plugin may
-  // write, and the same thing `omarchy bar set` edits. The entry is written
-  // whole, so every stage key lands on it the first time and the stock `idle`
-  // block stops mattering. The host replaces the whole entry, and the file
-  // reload comes later, so `next` starts from the last entry written here
-  // (`pendingEntries`) until the reload shows it.
+  // write, and the same thing `omarchy bar set` edits. The host takes only a
+  // whole entry and replaces it, so each write is built right before the call
+  // from shell.json read at that moment (readShellConfigNow) with this
+  // service's pending keys on top, and only the keys the action sets change.
+  // A change made elsewhere is kept once it is on disk; the host writes the
+  // file asynchronously, so one it accepted a few milliseconds earlier and has
+  // not written yet can still be overwritten (docs/decisions.md).
   function mutateIdleConfig(label, mutate) {
     if (!root.shell || typeof root.shell.updateEntryInline !== "function") {
       logEvent("config-write-skipped", label + " (no shell)")
       return false
     }
-    var next = IdleModel.stageSettingsFor(root.entrySettings, root.stageConfig)
+    readShellConfigNow()
+    var current = root.entrySettings
+    var next = IdleModel.stageSettingsFor(current, root.stageConfig)
     mutate(next)
     IdleModel.exclusiveSettings(next, root.canHibernate)
-    if (JSON.stringify(next) === JSON.stringify(root.entrySettings)) return true
+    var change = IdleModel.entryChanges(current, next)
+    if (!change) return true
     var written = root.shell.updateEntryInline(root.pluginId, next)
     logEvent(written === false ? "config-write-rejected" : "config", label)
     if (written === false) return false
-    if (root.pendingEntries.length === 0) root.pendingBaseline = root.fileEntrySettings
-    root.pendingEntries = root.pendingEntries.concat([next])
+    root.pendingWrites = root.pendingWrites.concat([change])
     root.pendingRetries = 0
     pendingSettleTimer.restart()
     return true
   }
 
-  function clearPendingEntries() {
-    pendingSettleTimer.stop()
-    root.pendingRetries = 0
-    root.pendingBaseline = null
-    root.pendingEntries = []
+  // shell.json read now instead of at the watcher's next reload: the load
+  // runs applyShellConfigText before this returns, so a change on disk the
+  // watcher has not delivered yet is in fileEntrySettings.
+  function readShellConfigNow() {
+    if (typeof shellConfigFile.waitForJob !== "function") return
+    shellConfigFile.reload()
+    shellConfigFile.waitForJob()
   }
 
-  // pendingSettleTimer ran out and the file has not shown the newest entry.
-  // The write replaces the whole entry, so issuing it again is harmless: the
-  // host answers false when its own copy already holds it (the file write is
-  // still on its way) and writes it again when it lost it. After
-  // pendingRetryLimit tries the file wins and is read again.
+  function clearPendingWrites() {
+    pendingSettleTimer.stop()
+    root.pendingRetries = 0
+    root.pendingWrites = []
+  }
+
+  // pendingSettleTimer ran out and the file has not shown every pending key.
+  // The entry is built again from shell.json as it is now, with the keys
+  // still pending on top, so a key changed elsewhere since the first try is
+  // kept. The host answers false when its own copy already holds the entry
+  // (the file write is still on its way) and writes it when it lost it. After
+  // pendingRetryLimit tries the file wins.
   function retryPendingWrite() {
-    if (root.pendingEntries.length === 0) return
+    if (root.pendingWrites.length === 0) return
+    readShellConfigNow()
+    if (root.pendingWrites.length === 0) return
     if (root.pendingRetries >= root.pendingRetryLimit) {
       logEvent("config-unconfirmed", "shell.json did not show the last write after "
         + root.pendingRetries + " retries, the file wins")
-      clearPendingEntries()
+      clearPendingWrites()
       shellConfigFile.reload()
       return
     }
     root.pendingRetries++
-    var newest = root.pendingEntries[root.pendingEntries.length - 1]
+    var next = IdleModel.stageSettingsFor(root.entrySettings, root.stageConfig)
+    IdleModel.exclusiveSettings(next, root.canHibernate)
     var written = root.shell && typeof root.shell.updateEntryInline === "function"
-      ? root.shell.updateEntryInline(root.pluginId, newest) : false
+      ? root.shell.updateEntryInline(root.pluginId, next) : false
     logEvent("config-retry", root.pendingRetries + (written === false ? " (host already has it)" : ""))
     pendingSettleTimer.restart()
   }
@@ -1107,14 +1122,12 @@ Item {
     } catch (error) {
     }
     root.fileConfig = parsed
-    var after = IdleModel.pendingAfterLoad(root.pendingEntries, root.fileEntrySettings, root.pendingBaseline)
+    var after = IdleModel.pendingAfterLoad(root.pendingWrites, root.fileEntrySettings)
+    if (after.outside.length) logEvent("config-outside-edit", "the file wins for " + after.outside.join(", "))
     if (after.outcome === "acknowledged" || after.outcome === "outside") {
-      if (after.outcome === "outside") logEvent("config-outside-edit", "the file wins over "
-        + root.pendingEntries.length + " pending write(s)")
-      clearPendingEntries()
+      clearPendingWrites()
     } else if (after.outcome === "partial") {
-      root.pendingBaseline = after.baseline
-      root.pendingEntries = after.pending
+      root.pendingWrites = after.pending
       root.pendingRetries = 0
       pendingSettleTimer.restart()
     }

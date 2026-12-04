@@ -33,7 +33,7 @@ test("two quick writes land in the file and both stay in effect", { skip }, () =
       after(1000, function() {
         result("lock", stageEnabled("lock"))
         result("standby", stageEnabled("standby"))
-        result("pending", pendingEntries.length)
+        result("pending", pendingWrites.length)
         result("file", fileEntrySettings)
         done()
       })
@@ -52,14 +52,14 @@ test("a write still on its way after the settle time keeps its change", { skip }
       setStageEnabled("lock", true)
       after(2400, function() {
         result("lockBeforeSecond", lockEnabled)
-        result("pendingBeforeSecond", pendingEntries.length)
+        result("pendingBeforeSecond", pendingWrites.length)
         setStageEnabled("standby", true)
         result("secondWriteLock", hostEntry.lockEnabled)
       })
       after(7500, function() {
         result("lock", lockEnabled)
         result("standby", standbyEnabled)
-        result("pending", pendingEntries.length)
+        result("pending", pendingWrites.length)
         result("file", fileEntrySettings)
         done()
       })
@@ -81,13 +81,13 @@ test("an earlier write shown again keeps the later one pending and issues it aga
     var b = hostEntry
     hostEntry = {}
     config(a)
-    result("pendingAfterFirst", pendingEntries.length)
+    result("pendingAfterFirst", pendingWrites.length)
     result("lockAfterFirst", stageTimeout("lock"))
     // What pendingSettleTimer does when it runs out.
     retryPendingWrite()
     result("retried", hostEntry.lock)
     config(b)
-    result("pending", pendingEntries.length)
+    result("pending", pendingWrites.length)
     result("lock", stageTimeout("lock"))
     result("timer", pendingSettleTimer.running)
     done()
@@ -100,7 +100,7 @@ test("an outside edit wins over pending writes", { skip }, () => {
     config({ screensaver: 150, lock: 900, lockEnabled: true })
     setStageTimeout("lock", 300)
     config({ screensaver: 150, lock: 1200, lockEnabled: true })
-    result("pending", pendingEntries.length)
+    result("pending", pendingWrites.length)
     result("lock", stageTimeout("lock"))
     result("timer", pendingSettleTimer.running)
     done()
@@ -118,11 +118,11 @@ test("a write the file never shows is retried three times, then the file wins", 
     setStageTimeout("lock", 300)
     // The reload that a watcher would make, still showing the old entry.
     config(disk)
-    result("pendingInTransit", pendingEntries.length)
+    result("pendingInTransit", pendingWrites.length)
     // Three retries at 200 ms each, then the file wins at 800 ms.
     after(2000, function() {
       result("calls", calls)
-      result("pending", pendingEntries.length)
+      result("pending", pendingWrites.length)
       result("lock", stageTimeout("lock"))
       result("event", lastEvent)
       done()
@@ -133,6 +133,46 @@ test("a write the file never shows is retried three times, then the file wins", 
   assert.strictEqual(r.pending, 0)
   assert.strictEqual(r.lock, 900)
   assert.match(r.event, /^config-unconfirmed/)
+})
+
+// Finding 1 of the marketplace review of 1.6.2: a change accepted through the
+// host CLI and on disk, but not yet seen by the watcher, was overwritten.
+test("a write keeps a key changed on disk that the watcher has not read yet", { skip }, () => {
+  const r = run(`
+    after(300, function() {
+      fileHost(fileEntrySettings, 0)
+      // omarchy bar set ... lockEnabled false: the host's copy and the file change.
+      var cli = JSON.parse(JSON.stringify(hostMemory))
+      cli.lockEnabled = false
+      root.hostMemory = cli
+      hostWriter.setText(JSON.stringify({ bar: { layout: { right: [Object.assign({ id: pluginId }, cli)] } } }))
+      hostWriter.waitForJob()
+      setStageEnabled("standby", true)
+      result("written", hostEntry)
+      after(800, function() { result("file", fileEntrySettings); result("pending", pendingWrites.length); done() })
+    })
+  `, { realConfig: true, shellEntry: { screensaver: 150, lock: 300, lockEnabled: true, standby: 600, standbyEnabled: false } })
+  assert.strictEqual(r.written.lockEnabled, false)
+  assert.strictEqual(r.written.standbyEnabled, true)
+  assert.strictEqual(r.file.lockEnabled, false)
+  assert.strictEqual(r.file.standbyEnabled, true)
+  assert.strictEqual(r.pending, 0)
+})
+
+test("a retry is built on the file as it is now, not on the entry first sent", { skip }, () => {
+  const r = run(`
+    config({ screensaver: 150, lock: 900, lockEnabled: true })
+    setStageTimeout("lock", 300)
+    // The host lost the write and the CLI then turned lock off; the watcher has not reloaded.
+    disk = { screensaver: 150, lock: 900, lockEnabled: false }
+    hostEntry = {}
+    retryPendingWrite()
+    result("retried", hostEntry)
+    result("pending", pendingWrites.length)
+    done()
+  `)
+  assert.deepStrictEqual(r.retried, { screensaver: 150, lock: 300, lockEnabled: false })
+  assert.strictEqual(r.pending, 1)
 })
 
 test("timeouts above 24 h are refused, and read from the file as 24 h", { skip }, () => {

@@ -12,6 +12,7 @@
 //   config(entry)              a shell.json load with `entry` as this plugin's entry
 //   hostEntry                  the last entry the fake host was given
 //   disk                       this plugin's entry as a file view reload reads it
+//                              (next tick, or at once when the service waits for the load)
 //   after(ms, fn)              runs fn later
 //   done()                     ends the run; every body must call it
 //
@@ -60,7 +61,7 @@ function serviceQml(body, options) {
   })
   const stubs = processes.map(id => `  QtObject { id: ${id}; property bool running: false; property var command: [] }`)
     .concat(real)
-    .concat(fileViews.filter(id => realFileViews.indexOf(id) < 0).map(id => `  QtObject { id: ${id}; property int reloads: 0; function reload() { reloads++; root.stubReload("${id}") } }`))
+    .concat(fileViews.filter(id => realFileViews.indexOf(id) < 0).map(id => `  QtObject { id: ${id}; property int reloads: 0; function reload() { reloads++; root.stubReload("${id}") } function waitForJob() { root.stubWait("${id}"); return true } }`))
     .join("\n")
   // With their continuation lines (indented deeper).
   const ownActions = (source.match(/^  readonly property (?:bool ownAction\w+|real watchIdleSeconds):.*(?:\n    .*)*$/gm) || []).join("\n")
@@ -77,8 +78,17 @@ function serviceQml(body, options) {
   onOwnActionRunningChanged: markOwnAction()
   property var hostEntry: ({})
   property var disk: null
+  // A stand-in reload loads disk on the next tick, or at once on waitForJob.
+  property bool diskLoadQueued: false
   function stubReload(id) {
-    if (id === "shellConfigFile" && disk !== null) Qt.callLater(function() { config(disk) })
+    if (id !== "shellConfigFile" || disk === null) return
+    diskLoadQueued = true
+    Qt.callLater(function() { if (diskLoadQueued) { diskLoadQueued = false; config(disk) } })
+  }
+  function stubWait(id) {
+    if (id !== "shellConfigFile" || !diskLoadQueued) return
+    diskLoadQueued = false
+    config(disk)
   }
   property bool finished: false
   Component { id: laterComponent; Timer { repeat: false } }
