@@ -283,15 +283,23 @@ Item {
     root.screensaverStartedThisCycle = false
     // The tracked windows are kept: a screensaver started by hand may be up.
 
-    if (root.screensaverEnabled) {
-      if (root.screensaverDelaySeconds === 0) launchScreensaver()
-      else screensaverTimer.restart()
+    if (root.screensaverEnabled && root.screensaverDelaySeconds === 0) launchScreensaver()
+    if (root.lockEnabled && root.lockDelaySeconds === 0) {
+      lockSystem("lock-timeout-immediate")
+      return
     }
+    scheduleCycleStages()
+  }
 
-    if (root.lockEnabled) {
-      if (root.lockDelaySeconds === 0) lockSystem("lock-timeout-immediate")
-      else lockTimer.restart()
-    }
+  // The running cycle's screensaver and lock, counted from awaySince like the
+  // away stages. Called at the start and again whenever a switch or time of
+  // either changes during the cycle, so turning lock on keeps the deadline it
+  // would have had. One already past fires on the next tick. Without a cycle
+  // (the user is here, the normal case for a panel change) it does nothing.
+  function scheduleCycleStages() {
+    if (!root.idledThisCycle) return
+    scheduleAwayStage(screensaverTimer, root.screensaverEnabled && !root.screensaverStartedThisCycle, root.screensaverTimeoutSeconds)
+    scheduleAwayStage(lockTimer, root.lockEnabled, root.lockTimeoutSeconds)
   }
 
   function cancelIdleCycle(reason) {
@@ -1078,22 +1086,27 @@ Item {
     root.suspendMonitor = armMonitor(root.suspendMonitor, root.suspendArmed, root.suspendTimeoutSeconds, "suspend")
     var previousHibernate = root.hibernateMonitor
     root.hibernateMonitor = armMonitor(root.hibernateMonitor, root.hibernateArmed, root.hibernateTimeoutSeconds, "hibernate")
-    // A cycle that was started by a monitor that no longer exists has nothing
-    // to end it on activity; drop it and let the new monitor start afresh.
-    if (root.idledThisCycle && root.cycleMonitor !== previousCycle) cancelIdleCycle("monitor-rearm")
-    // The same goes for the away state when the cycle monitor changed, or
-    // when nothing is armed any more. A standby, suspend or hibernate change
-    // alone keeps it and reschedules those from awaySince: ending it left a
-    // running cycle behind, so input only closed the screensaver and the lock
-    // fired on the user later.
-    if (root.cycleMonitor !== previousCycle
+    var cycleRearmed = root.cycleMonitor !== previousCycle
+    // While away, a re-armed cycle monitor keeps the cycle and the away state:
+    // the watch monitor sees the user come back, and the stages are
+    // rescheduled from awaySince. Ending them put the lock back by a full
+    // cycle, or left a lock turned on mid-cycle unscheduled.
+    var keepCycle = root.away && root.cycleMonitor !== null
+    if (root.idledThisCycle && cycleRearmed && !keepCycle) cancelIdleCycle("monitor-rearm")
+    // The away state ends when the cycle went off, or when nothing is armed
+    // any more. A standby, suspend or hibernate change keeps it and
+    // reschedules those from awaySince: ending it left a running cycle
+    // behind, so input only closed the screensaver and the lock fired on the
+    // user later.
+    if ((cycleRearmed && !keepCycle)
       || (!root.cycleMonitor && !root.standbyMonitor && !root.suspendMonitor && !root.hibernateMonitor)) {
       endAway("monitor-rearm")
-    } else if (root.away && (root.standbyMonitor !== previousStandby || root.suspendMonitor !== previousSuspend
-      || root.hibernateMonitor !== previousHibernate)) {
+    } else if (root.away && (cycleRearmed || root.standbyMonitor !== previousStandby
+      || root.suspendMonitor !== previousSuspend || root.hibernateMonitor !== previousHibernate)) {
       logEvent("away-reschedule", "monitor-rearm")
       scheduleAwayStages()
     }
+    scheduleCycleStages()
   }
 
   onCycleEnabledChanged: syncMonitors()
@@ -1109,6 +1122,12 @@ Item {
   onSuspendTimeoutSecondsChanged: syncMonitors()
   onHibernateArmedChanged: syncMonitors()
   onHibernateTimeoutSecondsChanged: syncMonitors()
+  // Screensaver and lock changes that leave the first deadline where it was
+  // re-arm nothing, but a running cycle reschedules them (scheduleCycleStages).
+  onScreensaverEnabledChanged: syncMonitors()
+  onScreensaverTimeoutSecondsChanged: syncMonitors()
+  onLockEnabledChanged: syncMonitors()
+  onLockTimeoutSecondsChanged: syncMonitors()
 
   Timer {
     id: orderNoteTimer
@@ -1132,16 +1151,15 @@ Item {
     }
   }
 
+  // Interval set by scheduleCycleStages, from awaySince.
   Timer {
     id: screensaverTimer
-    interval: root.screensaverDelaySeconds * 1000
     repeat: false
     onTriggered: if (root.cycleEnabled && root.screensaverEnabled && root.idledThisCycle) root.launchScreensaver()
   }
 
   Timer {
     id: lockTimer
-    interval: root.lockDelaySeconds * 1000
     repeat: false
     onTriggered: if (root.cycleEnabled && root.lockEnabled && root.idledThisCycle) root.lockSystem("lock-timeout")
   }

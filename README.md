@@ -207,7 +207,9 @@ Then hibernate:
   by the time the machine suspends, it just suspends. Applies to "suspend now" too.
 
 All timeouts count from the moment you went idle. Starting the
-screensaver or locking does not push the later stages back.
+screensaver or locking does not push the later stages back. A switch or
+time changed while you are away keeps that count, so a stage turned on
+after its time has passed fires at once.
 
 ## Troubleshooting
 

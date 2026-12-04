@@ -144,7 +144,7 @@ Power saving: a bar icon (highlighted while "stay awake" is on) with a panel
 - component ThenHibernateRow L285: read-only, since the plugin cannot set it, and says how to on hover.
 - component StageGroup L382
 
-## Service.qml (1438 lines)
+## Service.qml (1456 lines)
 Power-saving idle service in five stages, each with its own switch and
 - property shell L59: Injected by omarchy-shell (the service loader).
 - property home L61
@@ -240,72 +240,73 @@ Power-saving idle service in five stages, each with its own switch and
 - function endIdleCycle L257: ignored because idledThisCycle is already false.
 - function lockSystem L266
 - function startIdleCycle L274
-- function cancelIdleCycle L297
-- function resetScreensaverWindows L314
-- function setScreensaverWindow L320
-- function handleScreensaverWindowOpened L327
-- function handleScreensaverWindowClosed L333
-- function eventParts L342
-- function adoptScreensaverWindows L350: nothing. So the open windows are read once at start and adopted.
-- function handleHyprlandEvent L369
-- property watchIdleSeconds L403: itself only exits on a key press or on losing focus.
-- property ownActionRunning L404
-- property ownActionRecent L406
-- function markOwnAction L408
-- function syncWatchMonitor L414
-- function enterAway L419
-- function endAway L430: Ends the away state without treating it as the user coming back.
-- function noteIdle L447: awaySince.
-- function scheduleAwayStages L452
-- function scheduleAwayStage L458
-- function fireAwayStandby L469
-- function fireAwaySuspend L475
-- function fireAwayHibernate L481
-- function stopScreensaver L487
-- function userReturned L494
-- function handleInput L505
-- function handleActivity L511: A monitor reported activity: `source` is its stage.
-- function handleIdleChanged L526
-- function handleWatchIdleChanged L539
-- property dpmsOffCommand L565: it a no-op.
-- property dpmsOnCommand L566
-- property screensaverStopCommand L591: it turns the monitors off.
-- function standbyDisplays L593
-- function wakeDisplays L606
-- function handleStandbyIdleChanged L612
-- property logindCall L628: at that moment so a system where it has gone since still suspends.
-- property suspendCall L629
-- function suspendSystem L634
-- function hibernateSystem L638
-- function setSuspendThenHibernate L644: same write.
-- function sleepSystem L654
-- function refreshHibernate L677: set up or removed while the shell runs.
-- function applyHibernateProbe L681
-- function handleHibernateIdleChanged L695
-- function handleSuspendIdleChanged L704
-- function stageEnabled L715
-- function stageTimeout L724
-- function stageJson L733
-- function statusJson L737
-- function mutateIdleConfig L814: (`pendingEntries`) until the reload shows it.
-- function stageStates L833: Every stage as { key: { enabled, seconds } }, for IdleModel.timeoutBounds.
-- function stageTimeoutBounds L844: is off has no neighbour limit; it is moved into range when turned on.
-- function setStageTimeout L849
-- function timeoutWhenEnabled L859: that keeps it in order with the other stage of its group.
-- function noteMoved L867: Tells the panel a stage was moved; called only once the write went through.
-- function note L871
-- function setStageEnabled L876
-- function setGatedStage L917: `extra`, when given, changes more keys in the same write.
-- function persistStayAwake L937
-- function refreshStayAwakeState L952
-- function applyShellConfigText L956
-- function refreshScreensaverToggle L968
-- function applyScreensaverOff L972
-- function applyStayAwake L980
-- function handleStockIdle L1007: this one stays paused instead of fighting them for the setting.
-- function setIdleEnabled L1023
-- function armMonitor L1055
-- function syncMonitors L1072
+- function scheduleCycleStages L299: (the user is here, the normal case for a panel change) it does nothing.
+- function cancelIdleCycle L305
+- function resetScreensaverWindows L322
+- function setScreensaverWindow L328
+- function handleScreensaverWindowOpened L335
+- function handleScreensaverWindowClosed L341
+- function eventParts L350
+- function adoptScreensaverWindows L358: nothing. So the open windows are read once at start and adopted.
+- function handleHyprlandEvent L377
+- property watchIdleSeconds L411: itself only exits on a key press or on losing focus.
+- property ownActionRunning L412
+- property ownActionRecent L414
+- function markOwnAction L416
+- function syncWatchMonitor L422
+- function enterAway L427
+- function endAway L438: Ends the away state without treating it as the user coming back.
+- function noteIdle L455: awaySince.
+- function scheduleAwayStages L460
+- function scheduleAwayStage L466
+- function fireAwayStandby L477
+- function fireAwaySuspend L483
+- function fireAwayHibernate L489
+- function stopScreensaver L495
+- function userReturned L502
+- function handleInput L513
+- function handleActivity L519: A monitor reported activity: `source` is its stage.
+- function handleIdleChanged L534
+- function handleWatchIdleChanged L547
+- property dpmsOffCommand L573: it a no-op.
+- property dpmsOnCommand L574
+- property screensaverStopCommand L599: it turns the monitors off.
+- function standbyDisplays L601
+- function wakeDisplays L614
+- function handleStandbyIdleChanged L620
+- property logindCall L636: at that moment so a system where it has gone since still suspends.
+- property suspendCall L637
+- function suspendSystem L642
+- function hibernateSystem L646
+- function setSuspendThenHibernate L652: same write.
+- function sleepSystem L662
+- function refreshHibernate L685: set up or removed while the shell runs.
+- function applyHibernateProbe L689
+- function handleHibernateIdleChanged L703
+- function handleSuspendIdleChanged L712
+- function stageEnabled L723
+- function stageTimeout L732
+- function stageJson L741
+- function statusJson L745
+- function mutateIdleConfig L822: (`pendingEntries`) until the reload shows it.
+- function stageStates L841: Every stage as { key: { enabled, seconds } }, for IdleModel.timeoutBounds.
+- function stageTimeoutBounds L852: is off has no neighbour limit; it is moved into range when turned on.
+- function setStageTimeout L857
+- function timeoutWhenEnabled L867: that keeps it in order with the other stage of its group.
+- function noteMoved L875: Tells the panel a stage was moved; called only once the write went through.
+- function note L879
+- function setStageEnabled L884
+- function setGatedStage L925: `extra`, when given, changes more keys in the same write.
+- function persistStayAwake L945
+- function refreshStayAwakeState L960
+- function applyShellConfigText L964
+- function refreshScreensaverToggle L976
+- function applyScreensaverOff L980
+- function applyStayAwake L988
+- function handleStockIdle L1015: this one stays paused instead of fighting them for the setting.
+- function setIdleEnabled L1031
+- function armMonitor L1063
+- function syncMonitors L1080
 
 ## tests/idle-model.test.js (216 lines)
 Stage order within a group: `node --test tests/`.
@@ -319,6 +320,6 @@ Runs Service.qml's own properties, functions, timers and change handlers in
 - function serviceQml L33
 - function runService L94
 
-## tests/service.test.js (92 lines)
+## tests/service.test.js (156 lines)
 Service.qml run headless (tests/service-harness.js). Skipped without quickshell.
 - function run L11
