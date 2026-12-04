@@ -5,6 +5,9 @@ const { quickshellAvailable, runService } = require("./service-harness.js")
 
 const skip = quickshellAvailable() ? false : "quickshell not installed"
 
+// Longer than the 2 s after the last write when pending entries settle.
+const settleWait = 2300
+
 function run(body) {
   const r = runService(body)
   assert.strictEqual(r.code, 0, r.output)
@@ -13,6 +16,7 @@ function run(body) {
 
 test("turning a stage on says when its time moved", { skip }, () => {
   const r = run(`
+    var settleWait = ${settleWait}
     config({ screensaver: 150, lock: 900, lockEnabled: true, suspend: 600, suspendEnabled: false })
     setStageEnabled("suspend", true)
     result("note", orderNote)
@@ -21,4 +25,43 @@ test("turning a stage on says when its time moved", { skip }, () => {
   `)
   assert.strictEqual(r.suspend, 900)
   assert.strictEqual(r.note, "Suspend moved to 15 min")
+})
+
+test("an outside restore of an earlier write wins once writes settle", { skip }, () => {
+  const r = run(`
+    var settleWait = ${settleWait}
+    config({ screensaver: 150, lock: 900, lockEnabled: true })
+    setStageTimeout("lock", 300)
+    var a = hostEntry
+    setStageTimeout("lock", 600)
+    // Both writes reach disk, then an editor puts the first back before the reload.
+    disk = a
+    config(a)
+    result("before", stageTimeout("lock"))
+    after(settleWait, function() {
+      result("after", stageTimeout("lock"))
+      result("pending", pendingEntries.length)
+      done()
+    })
+  `)
+  assert.strictEqual(r.before, 600)
+  assert.strictEqual(r.after, 300)
+  assert.strictEqual(r.pending, 0)
+})
+
+test("two quick writes keep both changes through the settling reload", { skip }, () => {
+  const r = run(`
+    var settleWait = ${settleWait}
+    config({ screensaver: 150, lock: 300, lockEnabled: true, standby: 600, standbyEnabled: false })
+    setStageEnabled("lock", false)
+    setStageEnabled("standby", true)
+    disk = hostEntry
+    after(settleWait, function() {
+      result("lock", stageEnabled("lock"))
+      result("standby", stageEnabled("standby"))
+      result("pending", pendingEntries.length)
+      done()
+    })
+  `)
+  assert.deepStrictEqual(r, { lock: false, standby: true, pending: 0 })
 })

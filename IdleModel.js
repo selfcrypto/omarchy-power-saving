@@ -306,7 +306,10 @@ function entryInEffect(fileEntry, pending) {
 
 // After a reload: the file showing one of the pending entries drops it and
 // every older one. The file showing none of them is an outside edit, and it wins.
-function pendingAfterLoad(pending, fileEntry) {
+// `settled`: the reload made once writes have stopped for a while. Then the file
+// wins whatever it shows, since equal content does not prove the plugin wrote it.
+function pendingAfterLoad(pending, fileEntry, settled) {
+  if (settled) return []
   var list = pending || []
   var seen = JSON.stringify(fileEntry || {})
   for (var i = list.length - 1; i >= 0; i--)

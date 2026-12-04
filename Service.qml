@@ -88,7 +88,9 @@ Item {
     fileConfig && IdleModel.isObject(fileConfig.bar) ? fileConfig.bar : (shell ? shell.barConfig : null), pluginId)
   // Entries written but not yet seen in the file, oldest first. Until the
   // reload shows them the newest is in effect, so a second write keeps the first.
+  // 2 s after the last write the file is read again and wins (pendingSettleTimer).
   property var pendingEntries: []
+  property bool settleOnLoad: false
   readonly property var entrySettings: IdleModel.entryInEffect(fileEntrySettings, pendingEntries)
   readonly property var stageConfig: IdleModel.mergedStageConfig(entrySettings, idleConfig)
   readonly property int screensaverTimeoutSeconds: secondsFromConfig(stageConfig.screensaver, defaultScreensaverSeconds)
@@ -821,6 +823,8 @@ Item {
     logEvent(written === false ? "config-write-rejected" : "config", label)
     if (written === false) return false
     root.pendingEntries = root.pendingEntries.concat([next])
+    root.settleOnLoad = false
+    pendingSettleTimer.restart()
     return true
   }
 
@@ -956,7 +960,8 @@ Item {
     } catch (error) {
     }
     root.fileConfig = parsed
-    root.pendingEntries = IdleModel.pendingAfterLoad(root.pendingEntries, root.fileEntrySettings)
+    root.pendingEntries = IdleModel.pendingAfterLoad(root.pendingEntries, root.fileEntrySettings, root.settleOnLoad)
+    root.settleOnLoad = false
   }
 
   function refreshScreensaverToggle() {
@@ -1108,6 +1113,22 @@ Item {
     id: orderNoteTimer
     interval: 6000
     onTriggered: root.orderNote = ""
+  }
+
+  // Writes have stopped: read shell.json once more and let it win over every
+  // pending entry. Without this, a file that shows an earlier write (an editor
+  // putting it back) keeps a later one in effect until the next file event.
+  // 2 s is far past the host's write and the watcher's reload (milliseconds)
+  // and past the panel's 400 ms commit pause, so a burst of writes settles once.
+  Timer {
+    id: pendingSettleTimer
+    interval: 2000
+    repeat: false
+    onTriggered: {
+      if (root.pendingEntries.length === 0) return
+      root.settleOnLoad = true
+      shellConfigFile.reload()
+    }
   }
 
   Timer {

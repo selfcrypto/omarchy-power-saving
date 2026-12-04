@@ -149,9 +149,9 @@ function fakeService(entry, canHibernate) {
     s.host = Object.assign({}, next)
     s.pending = s.pending.concat([next])
   }
-  s.reload = (fileEntry) => {
+  s.reload = (fileEntry, settled) => {
     s.file = Object.assign({}, fileEntry || s.host)
-    s.pending = M.pendingAfterLoad(s.pending, s.file)
+    s.pending = M.pendingAfterLoad(s.pending, s.file, settled)
   }
   return s
 }
@@ -184,4 +184,17 @@ test("an outside edit of the entry wins over pending writes", () => {
   s.reload({ lock: 900 })
   assert.deepStrictEqual(s.entry(), { lock: 900 })
   assert.deepStrictEqual(s.pending, [])
+})
+
+test("once writes settle, the file wins even when it shows an earlier write", () => {
+  const s = fakeService({ lock: 900 }, false)
+  s.write(idle => { idle.lock = 300 })
+  const a = s.host
+  s.write(idle => { idle.lock = 600 })
+  // Within the window the file showing the first write keeps the second pending.
+  assert.strictEqual(M.pendingAfterLoad(s.pending, a).length, 1)
+  // An editor put the first back, and the settling reload is the first to see the file.
+  s.reload(a, true)
+  assert.deepStrictEqual(s.pending, [])
+  assert.strictEqual(s.entry().lock, 300)
 })

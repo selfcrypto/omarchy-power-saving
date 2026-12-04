@@ -9,6 +9,7 @@
 //   result(key, value)         reported back in `results`
 //   config(entry)              a shell.json load with `entry` as this plugin's entry
 //   hostEntry                  the last entry the fake host was given
+//   disk                       this plugin's entry as a file view reload reads it
 //   after(ms, fn)              runs fn later
 //   done()                     ends the run; every body must call it
 const fs = require("node:fs")
@@ -39,7 +40,7 @@ function serviceQml(body) {
   const fileViews = [...source.matchAll(/^  FileView \{\n    id: (\w+)/gm)].map(m => m[1])
   const handlers = block(source, "  onCycleEnabledChanged:", "  Timer {\n    id: orderNoteTimer")
   const stubs = processes.map(id => `  QtObject { id: ${id}; property bool running: false; property var command: [] }`)
-    .concat(fileViews.map(id => `  QtObject { id: ${id}; property int reloads: 0; function reload() { reloads++ } }`))
+    .concat(fileViews.map(id => `  QtObject { id: ${id}; property int reloads: 0; function reload() { reloads++; root.stubReload("${id}") } }`))
     .join("\n")
   const ownActions = (source.match(/^  readonly property (?:bool ownAction\w+|real watchIdleSeconds):.*$/gm) || []).join("\n")
   const scaffold = `
@@ -54,6 +55,10 @@ function serviceQml(body) {
   ${ownActions}
   onOwnActionRunningChanged: markOwnAction()
   property var hostEntry: ({})
+  property var disk: null
+  function stubReload(id) {
+    if (id === "shellConfigFile" && disk !== null) Qt.callLater(function() { config(disk) })
+  }
   property bool finished: false
   Component { id: laterComponent; Timer { repeat: false } }
   function check(condition, message) {
@@ -80,7 +85,7 @@ function serviceQml(body) {
       Qt.exit(1)
     }
   })
-  Timer { interval: 5000; running: true; onTriggered: if (!root.finished) { console.log("FAIL timeout"); Qt.exit(2) } }
+  Timer { interval: 8000; running: true; onTriggered: if (!root.finished) { console.log("FAIL timeout"); Qt.exit(2) } }
 `
   return "import QtQuick\nimport Quickshell\nimport Quickshell.Io\nimport \"IdleModel.js\" as IdleModel\nItem {\n  id: root\n"
     + [props, functions, timers, commands, stubs, handlers, scaffold].join("\n") + "\n}\n"
