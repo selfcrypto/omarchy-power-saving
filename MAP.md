@@ -7,7 +7,7 @@ grep it). This file says what each file is for and where to go for a kind of cha
 
 | What | Where | Also moves |
 |---|---|---|
-| When a stage fires, what it does | `Service.qml` (`syncMonitors`, `scheduleAwayStage`, `startIdleCycle`, `scheduleCycleStages`) | README "Behaviour" |
+| When a stage fires, what it does | `Service.qml` (`syncMonitors`, `scheduleAwayStage`, `startIdleCycle`, `scheduleCycleStages`, `scheduleDeferredStages`) | README "Behaviour" |
 | Suspend and hibernate never both on | `IdleModel.js` (`EXCLUSIVE`, `exclusiveSettings`), `Service.qml` (`mutateIdleConfig`, `setGatedStage`) | `tests/idle-model.test.js` |
 | Which stage times are allowed | `IdleModel.js` (`GROUP_ORDER`, `timeoutBounds`, `MAX_TIMEOUT_SECONDS`, `cappedBounds`, `timeoutFromConfig`), `Service.qml` (`setStageTimeout`, `stageTimeoutBounds`, `timeoutWhenEnabled`) | `tests/idle-model.test.js`, `tests/service.test.js`, README "Order within a group" and "Configuration" |
 | Switching a stage on or off | `Service.qml` (`setStageEnabled`, `setGatedStage`) | `tests/service.test.js` |

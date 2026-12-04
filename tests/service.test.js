@@ -197,6 +197,10 @@ test("a lock turned on past its time locks at once and keeps the away state", { 
     config({ screensaver: 150, lock: 100, lockEnabled: false })
     noteIdle(150)
     startIdleCycle()
+    // The screensaver launch is over and its grace has passed; no input since.
+    screensaverProcess.running = false
+    ownActionTimer.stop()
+    watchMonitor.isIdle = true
     root.awaySince = Date.now() - 200000
     setStageEnabled("lock", true)
     after(100, function() {
@@ -207,6 +211,47 @@ test("a lock turned on past its time locks at once and keeps the away state", { 
     })
   `)
   assert.deepStrictEqual(r, { away: true, locked: true, cycle: false })
+})
+
+// Finding 2 of the second Codex review: the user is back but inside an own action's grace.
+test("a lock turned on past its time does not lock a user who came back during the grace", { skip }, () => {
+  const r = run(`
+    config({ screensaver: 150, lock: 100, lockEnabled: false })
+    noteIdle(150)
+    startIdleCycle()
+    // The launch ends; the user moves the mouse and keeps moving it.
+    screensaverProcess.running = false
+    watchMonitor.isIdle = false
+    handleActivity("watch")
+    result("awayAfterInput", away)
+    setStageEnabled("lock", true)
+    result("lockTimerAtOnce", lockTimer.running)
+    after(2500, function() {
+      result("locked", lockProcess.command.length > 0)
+      result("away", away)
+      done()
+    })
+  `)
+  assert.deepStrictEqual(r, { awayAfterInput: true, lockTimerAtOnce: false, locked: false, away: false })
+})
+
+test("a lock turned on past its time during an own action locks once its grace is over", { skip }, () => {
+  const r = run(`
+    config({ screensaver: 150, lock: 100, lockEnabled: false })
+    noteIdle(150)
+    startIdleCycle()
+    // The launch ends and nobody touches anything.
+    screensaverProcess.running = false
+    watchMonitor.isIdle = true
+    setStageEnabled("lock", true)
+    result("lockTimerAtOnce", lockTimer.running)
+    after(2500, function() {
+      result("locked", JSON.stringify(lockProcess.command).indexOf("omarchy-system-lock") >= 0)
+      result("away", away)
+      done()
+    })
+  `)
+  assert.deepStrictEqual(r, { lockTimerAtOnce: false, locked: true, away: true })
 })
 
 test("turning lock on while the user is here starts nothing", { skip }, () => {

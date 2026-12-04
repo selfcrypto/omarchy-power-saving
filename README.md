@@ -332,6 +332,9 @@ Stage names for `stage` and `timeout` are `screensaver`, `standby`, `lock`,
 - That monitor only reports the step from idle to active. For input that
   never paused, the service looks at it when the 1.5 seconds are over: if it
   is not idle then, there is input at that moment.
+- A stage that is already overdue when it is switched on (or its time
+  shortened) during those 1.5 seconds waits for that check: it fires right
+  after if you are still away, and not at all if you are back.
 - Standby calls
   `hyprctl eval 'hl.dispatch(hl.dsp.dpms({action = "off"}))'`. The older
   `hyprctl dispatch dpms off` no longer parses on Hyprland 0.56. The action

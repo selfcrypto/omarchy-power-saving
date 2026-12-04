@@ -173,6 +173,9 @@ Item {
   property bool standbyFiredThisAway: false
   property bool suspendFiredThisAway: false
   property bool hibernateFiredThisAway: false
+  // A stage came due while an own action held activity off; ownActionTimer
+  // schedules it again once that check has run (scheduleAwayStage).
+  property bool overdueDeferred: false
   property bool standbyActive: false
   // DPMS requests run one step at a time (requestDisplays): the state last
   // asked for ("off" or "on"), the step in flight ("cleanup", "off", "on" or
@@ -482,6 +485,7 @@ Item {
     root.standbyFiredThisAway = false
     root.suspendFiredThisAway = false
     root.hibernateFiredThisAway = false
+    root.overdueDeferred = false
     standbyAwayTimer.stop()
     suspendAwayTimer.stop()
     hibernateAwayTimer.stop()
@@ -507,10 +511,30 @@ Item {
       timer.stop()
       return
     }
+    var due = root.awaySince + seconds * 1000 - Date.now()
+    // Already due while an own action runs or its grace is pending: input in
+    // that window is ignored, so the away state may be stale. The stage waits
+    // for ownActionTimer's check, which ends the away state if the user is
+    // back and otherwise schedules it again (overdueDeferred).
+    if (due <= 0 && root.ownActionRecent) {
+      timer.stop()
+      if (!root.overdueDeferred) logEvent("stage-deferred", "due during an own action")
+      root.overdueDeferred = true
+      return
+    }
     // A stage that is already due fires on the next tick, not from inside
     // the monitor's signal handler.
-    timer.interval = Math.max(1, root.awaySince + seconds * 1000 - Date.now())
+    timer.interval = Math.max(1, due)
     timer.restart()
+  }
+
+  // Stages that came due during an own action, once ownActionTimer's check
+  // has run: gone with the away state if the user is back, due now if not.
+  function scheduleDeferredStages() {
+    if (!root.overdueDeferred || root.ownActionRecent) return
+    root.overdueDeferred = false
+    scheduleCycleStages()
+    scheduleAwayStages()
   }
 
   function fireAwayStandby() {
@@ -1294,8 +1318,11 @@ Item {
     interval: 1500
     repeat: false
     onTriggered: {
-      if (!root.ownActionRunning && (root.away || root.screensaverWindowCount > 0) && root.watchMonitor && !root.watchIdle)
+      if (root.ownActionRunning) return
+      if ((root.away || root.screensaverWindowCount > 0) && root.watchMonitor && !root.watchIdle)
         root.handleInput("activity")
+      // After this handler: the timer counts as running inside it.
+      if (root.overdueDeferred) Qt.callLater(root.scheduleDeferredStages)
     }
   }
 
