@@ -169,6 +169,10 @@ Item {
   property double awaySince: 0
   readonly property bool away: awaySince > 0
   property bool cycleDoneThisAway: false
+  // Lock attempts that ended without a confirmed lock during this absence;
+  // the next one waits lockRetrySeconds[lockRetries] (lockRetryTimer).
+  property int lockRetries: 0
+  readonly property var lockRetrySeconds: [5, 15, 30]
   property bool standbyFiredThisAway: false
   property bool suspendFiredThisAway: false
   property bool hibernateFiredThisAway: false
@@ -317,12 +321,47 @@ Item {
     resetScreensaverWindows()
   }
 
+  // omarchy-system-lock exits 0 whether the lock plugin locked or refused
+  // ("failed", "missing-pam"), so the helper asks the lock plugin until it
+  // answers locked, for up to 5 s, and exits 4 if it never does. A retry
+  // first asks whether the session got locked meanwhile.
+  readonly property string lockedCheck: "[[ $(omarchy-shell lock isLocked 2>/dev/null) == \"true\" ]]"
+  readonly property string lockCommand: "omarchy-system-lock; for i in $(seq 20); do "
+    + root.lockedCheck + " && exit 0; sleep 0.25; done; exit 4"
+
+  // cycleDoneThisAway keeps the cycle from starting again while the lock is
+  // on its way; handleLockExit retries it when it is not confirmed.
   function lockSystem(reason) {
     logEvent("lock-system", reason || "requested")
     endIdleCycle()
     root.cycleDoneThisAway = root.away
     markOwnAction()
-    runProcess(lockProcess, "lock", "omarchy-system-lock")
+    runProcess(lockProcess, "lock", reason === "lock-retry"
+      ? root.lockedCheck + " && exit 0; " + root.lockCommand : root.lockCommand)
+  }
+
+  // The lock helper exited. Only exit 0 is a confirmed lock. A refusal, an
+  // unconfirmed lock or a timeout during an absence is tried again after
+  // lockRetrySeconds, while the user stays away and the lock stage stays on;
+  // after the last try the user gets a notification on their return.
+  function handleLockExit(exitCode) {
+    if (exitCode === 0) {
+      logEvent("lock-confirmed")
+      root.lockRetries = 0
+      return
+    }
+    logEvent("lock-unconfirmed", "exitCode=" + exitCode)
+    if (!root.away || !root.cycleEnabled || !root.lockEnabled) return
+    if (root.lockRetries >= root.lockRetrySeconds.length) {
+      logEvent("lock-failed", "not locked after " + (root.lockRetries + 1) + " attempts")
+      runProcess(notifyProcess, "notify",
+        "omarchy-notification-send -g 󰒲 'Power Saving could not lock the screen' 'The lock screen did not confirm the lock while you were away'")
+      return
+    }
+    lockRetryTimer.interval = root.lockRetrySeconds[root.lockRetries] * 1000
+    root.lockRetries++
+    logEvent("lock-retry-scheduled", root.lockRetries + " in " + (lockRetryTimer.interval / 1000) + " s")
+    lockRetryTimer.restart()
   }
 
   function startIdleCycle() {
@@ -481,6 +520,8 @@ Item {
   function enterAway(since) {
     root.awaySince = since
     root.cycleDoneThisAway = false
+    root.lockRetries = 0
+    lockRetryTimer.stop()
     root.standbyFiredThisAway = false
     root.suspendFiredThisAway = false
     root.hibernateFiredThisAway = false
@@ -494,6 +535,8 @@ Item {
     logEvent("away-end", reason || "requested")
     root.awaySince = 0
     root.cycleDoneThisAway = false
+    root.lockRetries = 0
+    lockRetryTimer.stop()
     root.standbyFiredThisAway = false
     root.suspendFiredThisAway = false
     root.hibernateFiredThisAway = false
@@ -1320,6 +1363,13 @@ Item {
     onTriggered: if (root.cycleEnabled && root.lockEnabled && root.idledThisCycle) root.lockSystem("lock-timeout")
   }
 
+  // Interval set by handleLockExit.
+  Timer {
+    id: lockRetryTimer
+    repeat: false
+    onTriggered: if (root.away && root.cycleEnabled && root.lockEnabled) root.lockSystem("lock-retry")
+  }
+
   Timer {
     id: screensaverLaunchGraceTimer
     interval: 3000
@@ -1390,7 +1440,10 @@ Item {
   }
   Process {
     id: lockProcess
-    onExited: function(exitCode, exitStatus) { root.processExited("lock", exitCode, exitStatus) }
+    onExited: function(exitCode, exitStatus) {
+      root.processExited("lock", exitCode, exitStatus)
+      root.handleLockExit(exitCode)
+    }
   }
   Process {
     id: wakeProcess

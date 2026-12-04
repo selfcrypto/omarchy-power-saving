@@ -49,7 +49,8 @@ function serviceQml(body, options) {
   const props = block(source, "  // Injected", "  function secondsFromConfig")
   const functions = (source.match(/^  function [\s\S]*?^  }/gm) || []).join("\n")
   const timers = (source.match(/^  Timer \{[\s\S]*?^  }/gm) || []).join("\n")
-  const commands = (source.match(/^  readonly property string (?:displaysOnCheck|dpmsOffCommand|dpmsOnCommand|screensaverStopCommand):.*$/gm) || []).join("\n")
+  // With their continuation lines (indented deeper).
+  const commands = (source.match(/^  readonly property (?:string (?:displaysOnCheck|dpmsOffCommand|dpmsOnCommand|screensaverStopCommand|lockedCheck|lockCommand)):.*(?:\n    .*)*$/gm) || []).join("\n")
   const processes = [...source.matchAll(/^  Process \{\n    id: (\w+)/gm)].map(m => m[1])
   const fileViews = [...source.matchAll(/^  FileView \{\n    id: (\w+)/gm)].map(m => m[1])
   const handlers = block(source, "  onCycleEnabledChanged:", "  Timer {\n    id: orderNoteTimer")

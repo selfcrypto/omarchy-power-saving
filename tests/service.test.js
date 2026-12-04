@@ -429,3 +429,81 @@ test("activity held off by a running helper ends the away state once it is kille
   `)
   assert.deepStrictEqual(r, { awayWhileRunning: true, graceAfter1700: false, heldOff: true, awayAfterKill: false, lockTimer: false })
 })
+
+// Finding 2 of the marketplace review of 1.6.2: the lock stage counted as done
+// before the lock was confirmed, and a refusal or timeout was never retried.
+function lockAttempt(code) {
+  return `
+    config({ screensaver: 150, lock: 100, lockEnabled: true })
+    noteIdle(100)
+    startIdleCycle()
+    result("firstCommand", lockProcess.command[lockProcess.command.length - 1])
+    lockProcess.running = false
+    processExited("lock", ${code}, 0)
+    handleLockExit(${code})
+    ownActionTimer.stop()
+  `
+}
+
+for (const code of [4, 124]) test("an unconfirmed lock (exit " + code + ") is tried again during the same absence", { skip }, () => {
+  const r = run(lockAttempt(code) + `
+    result("retryInterval", lockRetryTimer.running ? lockRetryTimer.interval : 0)
+    lockRetryTimer.interval = 50
+    lockRetryTimer.restart()
+    after(300, function() {
+      result("retrying", lockProcess.running)
+      result("retryCommand", lockProcess.command[lockProcess.command.length - 1])
+      result("away", away)
+      done()
+    })
+  `)
+  assert.match(r.firstCommand, /^omarchy-system-lock; .*omarchy-shell lock isLocked.*exit 4$/)
+  assert.strictEqual(r.retryInterval, 5000)
+  assert.strictEqual(r.retrying, true)
+  assert.match(r.retryCommand, /^\[\[ \$\(omarchy-shell lock isLocked.* && exit 0; omarchy-system-lock; /)
+  assert.strictEqual(r.away, true)
+})
+
+test("a confirmed lock is not tried again", { skip }, () => {
+  const r = run(lockAttempt(0) + `
+    result("retryTimer", lockRetryTimer.running)
+    result("retries", lockRetries)
+    done()
+  `)
+  assert.deepStrictEqual([r.retryTimer, r.retries], [false, 0])
+})
+
+test("after the last retry the lock gives up and notifies", { skip }, () => {
+  const r = run(lockAttempt(4) + `
+    var intervals = [lockRetryTimer.interval]
+    for (var i = 0; i < 3; i++) {
+      lockRetryTimer.stop()
+      lockSystem("lock-retry")
+      lockProcess.running = false
+      handleLockExit(4)
+      intervals.push(lockRetryTimer.running ? lockRetryTimer.interval : 0)
+    }
+    result("intervals", intervals)
+    result("notified", notifyProcess.command.join(" ").indexOf("could not lock") >= 0)
+    result("event", lastEvent)
+    done()
+  `)
+  assert.deepStrictEqual(r.intervals, [5000, 15000, 30000, 0])
+  assert.strictEqual(r.notified, true)
+})
+
+test("the user's return or the lock stage going off stops the retries", { skip }, () => {
+  const r = run(lockAttempt(4) + `
+    result("scheduled", lockRetryTimer.running)
+    userReturned("activity")
+    result("afterReturn", lockRetryTimer.running)
+    noteIdle(100)
+    startIdleCycle()
+    lockProcess.running = false
+    setStageEnabled("lock", false)
+    handleLockExit(4)
+    result("lockOff", lockRetryTimer.running)
+    done()
+  `)
+  assert.deepStrictEqual([r.scheduled, r.afterReturn, r.lockOff], [true, false, false])
+})
