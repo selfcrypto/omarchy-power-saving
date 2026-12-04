@@ -320,24 +320,49 @@ test("every helper runs under its time limit", { skip }, () => {
     result("commands", [screensaverProcess.command, lockProcess.command, suspendProcess.command, notifyProcess.command])
     done()
   `)
-  assert.deepStrictEqual(r.commands, [
-    ["timeout", "-k", "2", "30", "bash", "-lc", "true"],
-    ["timeout", "-k", "2", "20", "bash", "-lc", "true"],
-    ["timeout", "-k", "2", "120", "bash", "-lc", "true"],
-    ["timeout", "-k", "2", "30", "bash", "-lc", "true"]
-  ])
+  const limits = r.commands.map(c => c[4])
+  assert.deepStrictEqual(limits, ["30", "20", "120", "30"])
+  for (const c of r.commands) {
+    assert.deepStrictEqual([c[0], c[1], c[3], c[5]], ["sh", "-c", "sh", "true"])
+    assert.match(c[2], /^timeout -k 2 "\$1" bash -lc "\$2" & p=\$!;/)
+  }
 })
 
+// Real processes: the limit is enforced by the command itself. Times are
+// taken when the process reports its end, and only bounded loosely.
 test("a hung helper is killed at its limit", { skip }, () => {
   const r = run(`
-    // A real process this time: the limit is enforced by the command itself.
     var hung = Qt.createQmlObject("import Quickshell.Io; Process {}", root)
+    var started = Date.now()
+    hung.runningChanged.connect(function() {
+      if (hung.running) return
+      result("endedAfterMs", Date.now() - started)
+      done()
+    })
     helperSeconds = Object.assign({}, helperSeconds, { "screensaver": 1 })
     runProcess(hung, "screensaver", "sleep 6")
-    after(500, function() { result("runningAt500", hung.running) })
-    after(1700, function() { result("runningAt1700", hung.running); done() })
   `)
-  assert.deepStrictEqual(r, { runningAt500: true, runningAt1700: false })
+  assert.ok(r.endedAfterMs >= 900 && r.endedAfterMs < 5000, String(r.endedAfterMs))
+})
+
+// Finding 3 of the second Codex review: the shell dies on TERM, its child ignores it.
+test("a helper's descendant that ignores TERM is dead before the helper counts as ended", { skip }, () => {
+  let late = null
+  const r = run(`
+    var helper = Qt.createQmlObject("import Quickshell.Io; Process {}", root)
+    var started = Date.now()
+    helper.runningChanged.connect(function() {
+      if (helper.running) return
+      result("endedAfterMs", Date.now() - started)
+      // The descendant would write its file at 4 s.
+      after(4500, function() { done() })
+    })
+    helperSeconds = Object.assign({}, helperSeconds, { "lock": 1 })
+    runProcess(helper, "lock", "sh -c 'trap \\"\\" TERM; sleep 4; touch \\"$HOME/late\\"' & wait")
+  `, { timeoutMs: 12000, inspect: dir => { late = require("node:fs").existsSync(require("node:path").join(dir, "late")) } })
+  // TERM at 1 s, KILL to what is left of the group 2 s later.
+  assert.ok(r.endedAfterMs >= 2500, String(r.endedAfterMs))
+  assert.strictEqual(late, false)
 })
 
 test("activity held off by a running helper ends the away state once it is killed", { skip }, () => {

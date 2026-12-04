@@ -184,8 +184,8 @@ Item {
   property string displaysStep: ""
   property bool displaysRequestQueued: false
   // Seconds a helper started by runProcess may run, by its label. At the
-  // limit coreutils `timeout` ends the helper's whole process group (TERM,
-  // KILL 2 s later), the exit is logged as process-timeout, and an own action
+  // limit the helper's whole process group ends (TERM, KILL 2 s later, see
+  // helperSupervisor), the exit is logged as process-timeout, and an own action
   // stops holding off activity. Each limit is several times what the command
   // takes; the screensaver launch waits up to 5 s per monitor for its window.
   // 0 runs a helper without a limit. This table is the one place to change
@@ -197,6 +197,18 @@ Item {
     "lock": 20, "wake": 30, "notify": 20, "disable-stock-idle": 20, "suspend": 120, "hibernate": 120
   })
   readonly property int defaultHelperSeconds: 30
+  // runProcess's wrapper: `sh -c helperSupervisor sh <limit> <command>`.
+  // `timeout` leads its own process group, so its pid is the group id; it
+  // returns as soon as the shell it runs dies, and a descendant that ignores
+  // TERM would outlive it. So after a timeout (124, or 137 from its KILL) the
+  // group gets up to 2 s more and then KILL, and the helper counts as running
+  // until then. The id cannot be reused while a member of the group lives,
+  // and KILL is only sent right after `kill -0` found one. POSIX sh only.
+  readonly property string helperSupervisor: "timeout -k 2 \"$1\" bash -lc \"$2\" & p=$!; wait \"$p\"; rc=$?; "
+    + "if [ \"$rc\" -eq 124 ] || [ \"$rc\" -eq 137 ]; then i=0; "
+    + "while kill -0 -- \"-$p\" 2>/dev/null; do "
+    + "if [ \"$i\" -ge 20 ]; then kill -KILL -- \"-$p\" 2>/dev/null; break; fi; "
+    + "sleep 0.1; i=$((i + 1)); done; fi; exit \"$rc\""
   property bool autoDisabledStockIdle: false
   property string lastEvent: "starting"
   property string lastEventAt: ""
@@ -237,7 +249,7 @@ Item {
     }
     var limit = helperLimit(label)
     logEvent("process-start", label + " " + command)
-    process.command = limit > 0 ? ["timeout", "-k", "2", String(limit), "bash", "-lc", command] : ["bash", "-lc", command]
+    process.command = limit > 0 ? ["sh", "-c", root.helperSupervisor, "sh", String(limit), command] : ["bash", "-lc", command]
     process.running = true
     return true
   }

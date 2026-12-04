@@ -45,7 +45,9 @@ Budget 15 KB.
   (`scheduleCycleStages`), and one already overdue during an own action waits for its activity check
   (`overdueDeferred`); DPMS requests run one step at a time and the last wins, so a wake during
   the standby cleanup no longer ends with dark monitors (`requestDisplays`); every helper runs under a
-  time limit through coreutils `timeout` (`helperSeconds`), so a hung one cannot keep input ignored.
+  time limit through coreutils `timeout` (`helperSeconds`), so a hung one cannot keep input ignored,
+  and a sh wrapper kills what is left of its process group before it counts as ended
+  (`helperSupervisor`).
 
 - **2026-11-22.** 1.6.1: switches have an accent track when on, own component `AccentSwitch.qml` in place of
   the shell's `ToggleSwitch`; `preview.png` shows it (switches redrawn in place). Lint and node tests
