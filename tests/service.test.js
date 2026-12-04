@@ -873,3 +873,39 @@ test("the screensaver launch confirms a window or a lock, and reports a launcher
     fs.rmSync(dir, { recursive: true, force: true })
   }
 })
+
+// Omarchy 4.6 native screensaver: detection by capability.
+// The probe is Service.qml's own check run as a real process; HOME is the temp folder.
+function probeMode(setup) {
+  return run(`
+    ${setup}
+    result("before", statusJson().indexOf('"screensaverMode":"unknown"') >= 0)
+    var probe = Qt.createQmlObject("import Quickshell.Io; Process {}", root)
+    probe.exited.connect(function(exitCode) {
+      applyScreensaverMode(exitCode === 0)
+      result("native", nativeScreensaver)
+      result("mode", JSON.parse(statusJson()).screensaverMode)
+      done()
+    })
+    probe.command = nativeScreensaverCheck
+    probe.running = true
+  `)
+}
+
+test("the terminal screensaver is used when the native binary is missing", { skip }, () => {
+  const r = probeMode(`nativeScreensaverPath = Quickshell.env("HOME") + "/omarchy-screensaver"`)
+  assert.deepStrictEqual(r, { before: true, native: false, mode: "terminal" })
+})
+
+test("the native screensaver is used when its binary is there and executable", { skip }, () => {
+  const fs = require("node:fs")
+  const r = probeMode(`
+    nativeScreensaverPath = "/bin/sh"
+  `)
+  assert.deepStrictEqual(r, { before: true, native: true, mode: "native" })
+  // A file that is there but not executable does not count (the copy of IdleModel.js is 644).
+  const r2 = probeMode(`nativeScreensaverPath = Quickshell.env("HOME") + "/IdleModel.js"`)
+  assert.strictEqual(r2.native, false)
+  assert.ok(fs.readFileSync(require("node:path").join(__dirname, "..", "Service.qml"), "utf8")
+    .includes('"/usr/lib/omarchy-screensaver/omarchy-screensaver"'))
+})

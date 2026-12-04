@@ -243,6 +243,17 @@ Item {
   property string orderNote: ""
   property var screensaverWindows: ({})
   property int screensaverWindowCount: 0
+  // Which screensaver this Omarchy has, found by capability, never by
+  // version: Omarchy 4.6 ships a native Wayland screensaver at this path
+  // (one layer surface per monitor, run by omarchy-launch-screensaver until
+  // dismissed); 4.5 opens terminal windows of class screensaverClass.
+  // screensaverModeProbe tests the file at start and again each time the
+  // user goes away; until it answers, and wherever the file is missing or
+  // not executable, the terminal path is used.
+  property string nativeScreensaverPath: "/usr/lib/omarchy-screensaver/omarchy-screensaver"
+  readonly property var nativeScreensaverCheck: ["sh", "-c", "test -x \"$1\"", "sh", nativeScreensaverPath]
+  property bool nativeScreensaver: false
+  property bool screensaverModeLoaded: false
 
   // Stage timeouts: above IdleModel.MAX_TIMEOUT_SECONDS (24 h) they read as 24 h.
   function secondsFromConfig(value, fallback) {
@@ -258,6 +269,24 @@ Item {
     root.lastEventAt = nowIso()
     root.lastEvent = event + suffix
     console.log("omarchy idle " + root.lastEventAt + " " + root.lastEvent)
+  }
+
+  function refreshScreensaverMode() {
+    if (!screensaverModeProbe.running) screensaverModeProbe.running = true
+  }
+
+  // The probe's answer. A screensaver of the other kind still running keeps
+  // the mode it was started in; the next probe applies the change.
+  function applyScreensaverMode(native) {
+    var mode = native ? "native" : "terminal"
+    var changed = !root.screensaverModeLoaded || root.nativeScreensaver !== !!native
+    if (changed && root.screensaverModeLoaded && (screensaverProcess.running || root.screensaverWindowCount > 0)) {
+      logEvent("screensaver-mode-deferred", mode + " (a screensaver is up)")
+      return
+    }
+    root.nativeScreensaver = !!native
+    root.screensaverModeLoaded = true
+    if (changed) logEvent("screensaver-mode", mode)
   }
 
   function helperLimit(label) {
@@ -598,6 +627,7 @@ Item {
     root.hibernateFiredThisAway = false
     logEvent("away", "idle since " + new Date(since).toISOString())
     syncWatchMonitor()
+    refreshScreensaverMode()
   }
 
   // Ends the away state without treating it as the user coming back.
@@ -1128,6 +1158,7 @@ Item {
       screensaverDelay: root.screensaverDelaySeconds,
       lockDelay: root.lockDelaySeconds,
       screensaverWindows: root.screensaverWindowCount,
+      screensaverMode: root.screensaverModeLoaded ? (root.nativeScreensaver ? "native" : "terminal") : "unknown",
       monitors: {
         cycle: root.cycleMonitor !== null,
         cycleTimeout: root.cycleMonitor ? root.cycleMonitor.timeout : null,
@@ -1722,6 +1753,12 @@ Item {
       onStreamFinished: root.adoptScreensaverWindows(text)
     }
   }
+  // Exit 0: the native screensaver is installed (see nativeScreensaverPath).
+  Process {
+    id: screensaverModeProbe
+    command: root.nativeScreensaverCheck
+    onExited: function(exitCode, exitStatus) { root.applyScreensaverMode(exitCode === 0) }
+  }
   Process {
     id: hibernateProbe
     // One key=value per line. cat-config prints sleep.conf and its drop-ins
@@ -1811,6 +1848,7 @@ Item {
     refreshStayAwakeState()
     refreshScreensaverToggle()
     refreshHibernate()
+    refreshScreensaverMode()
     screensaverAdoptProbe.running = true
   }
 
