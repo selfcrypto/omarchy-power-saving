@@ -158,6 +158,10 @@ Standby:
 Lock:
 
 - Uses `omarchy-system-lock`, the same as the stock service.
+- Counts as done only when the lock screen confirms the lock
+  (`omarchy-shell lock isLocked`, asked for up to 5 seconds). A lock that is
+  refused or not confirmed is tried again after 5, 15 and 30 seconds while
+  you are still away. After that you get a notification.
 
 Suspend:
 
@@ -359,6 +363,10 @@ Stage names for `stage` and `timeout` are `screensaver`, `standby`, `lock`,
 - The service reads `shell.json` itself and does not use the `barConfig`
   snapshot the host passes to plugins. In 4.0.3 that snapshot is refreshed
   one config event late.
+- Every settings write reads `shell.json` at that moment and changes only the
+  keys it sets, so a change made with `omarchy bar set` or an editor is kept.
+  The shell writes the file a few milliseconds after it accepts a change, and
+  a panel change inside that window can still undo it.
 
 ## Working on the code
 

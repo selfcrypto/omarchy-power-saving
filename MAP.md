@@ -11,9 +11,10 @@ grep it). This file says what each file is for and where to go for a kind of cha
 | Suspend and hibernate never both on | `IdleModel.js` (`EXCLUSIVE`, `exclusiveSettings`), `Service.qml` (`mutateIdleConfig`, `setGatedStage`) | `tests/idle-model.test.js` |
 | Which stage times are allowed | `IdleModel.js` (`GROUP_ORDER`, `timeoutBounds`, `MAX_TIMEOUT_SECONDS`, `cappedBounds`, `timeoutFromConfig`), `Service.qml` (`setStageTimeout`, `stageTimeoutBounds`, `timeoutWhenEnabled`) | `tests/idle-model.test.js`, `tests/service.test.js`, README "Order within a group" and "Configuration" |
 | Switching a stage on or off | `Service.qml` (`setStageEnabled`, `setGatedStage`) | `tests/service.test.js` |
-| How a config write lands, writes close together | `Service.qml` (`mutateIdleConfig`, `pendingEntries`, `pendingBaseline`, `pendingSettleTimer`, `retryPendingWrite`, `applyShellConfigText`), `IdleModel.js` (`entryInEffect`, `pendingAfterLoad`) | `tests/idle-model.test.js`, `tests/service.test.js` |
+| How a config write lands, writes close together | `Service.qml` (`mutateIdleConfig`, `readShellConfigNow`, `pendingWrites`, `pendingSettleTimer`, `retryPendingWrite`, `applyShellConfigText`), `IdleModel.js` (`entryChanges`, `entryInEffect`, `pendingAfterLoad`) | `tests/idle-model.test.js`, `tests/service.test.js` |
 | Config keys and their defaults | `Service.qml` (`default*Seconds`), `IdleModel.js` (`STAGE_KEYS`, `mergedStageConfig`) | README "Configuration" |
 | Monitor standby and wake (DPMS) | `Service.qml` (`standbyDisplays`, `wakeDisplays`, `requestDisplays`, `displaysStepDone`) | `tests/service.test.js`, README "Technical notes" |
+| Lock confirmation and its retries | `Service.qml` (`lockCommand`, `lockedCheck`, `lockSystem`, `handleLockExit`, `lockRetryTimer`, `lockRetrySeconds`) | `tests/service.test.js`, README "Lock" |
 | Commands the service runs, their time limits, own-action grace | `Service.qml` (`runProcess`, `helperSeconds`, `helperSupervisor`, `processExited`, `ownActionRunning`, `ownActionTimer`) | `tests/service.test.js`, README "Technical notes" |
 | An IPC call | `Service.qml` (`IpcHandler`, target `idle`) | README "IPC" |
 | The schedule at the top of the panel | `IdleSchedule.qml` | |
