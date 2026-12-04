@@ -17,6 +17,7 @@ grep it). This file says what each file is for and where to go for a kind of cha
 | Lock confirmation and its retries | `Service.qml` (`lockCommand`, `lockedCheck`, `lockSystem`, `handleLockExit`, `lockRetryTimer`, `lockRetrySeconds`) | `tests/service.test.js`, README "Lock" |
 | Suspend and hibernate, a refused call and its retries | `Service.qml` (`sleepSystem`, `handleSleepExit`, `sleptSinceCall`, `retrySleep`, `sleepRetrySeconds`) | `tests/service.test.js`, README "Suspend" and "Technical notes" |
 | Screensaver launch and its retries | `Service.qml` (`screensaverLaunchCommand`, `handleScreensaverLaunchExit`, `retryScreensaver`, `stageRetrySeconds`) | `tests/service.test.js`, README "Screensaver" |
+| Native screensaver (Omarchy 4.6) or terminal one (4.5) | `Service.qml` (`nativeScreensaverPath`, `screensaverModeProbe`, `applyScreensaverMode`, `nativeScreensaverUp`, `handleNativeScreensaverExit`, `nativeScreensaverStopCommand`, `stopScreensaver`) | `tests/service.test.js`, `docs/status.md` live check |
 | Commands the service runs, their time limits, own-action grace | `Service.qml` (`runProcess`, `helperSeconds`, `helperSupervisor`, `processExited`, `ownActionRunning`, `ownActionTimer`) | `tests/service.test.js`, README "Technical notes" |
 | An IPC call | `Service.qml` (`IpcHandler`, target `idle`) | README "IPC" |
 | The schedule at the top of the panel | `IdleSchedule.qml` | |

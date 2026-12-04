@@ -211,10 +211,10 @@ Item {
   // helperSupervisor), the exit is logged as process-timeout, and an own action
   // stops holding off activity. Each limit is several times what the command
   // takes; the screensaver launch waits up to 5 s per monitor for its window.
-  // 0 runs a helper without a limit. This table is the one place to change
-  // for a helper meant to stay up, such as a screensaver launcher that runs
-  // until the screensaver is dismissed; such a helper must also leave
-  // ownActionRunning, or activity is ignored for as long as it runs.
+  // 0 runs a helper without a limit. A helper meant to stay up must also
+  // leave ownActionRunning, or activity is ignored for as long as it runs:
+  // the native screensaver's launcher is the one such helper, exempted in
+  // helperLimit and ownActionRunning.
   property var helperSeconds: ({
     "screensaver": 30, "screensaver-stop": 10, "standby-cleanup": 10, "standby-off": 10, "standby-on": 10,
     "lock": 20, "wake": 30, "notify": 20, "disable-stock-idle": 20, "suspend": 120, "hibernate": 120
@@ -254,6 +254,12 @@ Item {
   readonly property var nativeScreensaverCheck: ["sh", "-c", "test -x \"$1\"", "sh", nativeScreensaverPath]
   property bool nativeScreensaver: false
   property bool screensaverModeLoaded: false
+  // Native mode: the screensaver is up while its launcher runs (the launcher
+  // execs the binary, which runs until dismissed). Its exit is the user
+  // dismissing it, unless the service or the lock stopped it, which sets
+  // screensaverStopExpected first.
+  readonly property bool nativeScreensaverUp: nativeScreensaver && screensaverProcess.running
+  property bool screensaverStopExpected: false
 
   // Stage timeouts: above IdleModel.MAX_TIMEOUT_SECONDS (24 h) they read as 24 h.
   function secondsFromConfig(value, fallback) {
@@ -290,6 +296,8 @@ Item {
   }
 
   function helperLimit(label) {
+    // The native launcher runs until the screensaver is dismissed.
+    if (label === "screensaver" && root.nativeScreensaver) return 0
     var seconds = root.helperSeconds[label]
     return seconds === undefined ? root.defaultHelperSeconds : seconds
   }
@@ -345,6 +353,7 @@ Item {
 
   function launchScreensaver() {
     screensaverRetryTimer.stop()
+    if (!screensaverProcess.running) root.screensaverStopExpected = false
     root.screensaverStartedThisCycle = true
     screensaverLaunchGraceTimer.restart()
     markOwnAction()
@@ -357,6 +366,7 @@ Item {
   // when one is running, and its windows are already tracked.
   function startScreensaver(reason) {
     logEvent("screensaver-now", reason || "requested")
+    if (!screensaverProcess.running) root.screensaverStopExpected = false
     markOwnAction()
     runProcess(screensaverProcess, "screensaver", root.displaysOnCheck + "; omarchy-launch-screensaver force")
   }
@@ -369,8 +379,10 @@ Item {
       logEvent("screensaver-skip", "displays off")
       screensaverLaunchGraceTimer.stop()
       root.screensaverStartedThisCycle = false
+      root.screensaverStopExpected = false
       return
     }
+    if (root.nativeScreensaver && handleNativeScreensaverExit(exitCode)) return
     if (!root.idledThisCycle || !root.screensaverStartedThisCycle) return
     if (exitCode === 0 || root.screensaverWindowCount > 0) {
       root.screensaverRetries = 0
@@ -389,11 +401,34 @@ Item {
     screensaverRetryTimer.restart()
   }
 
-  // Not over a window that came up late, nor on a user who is active: the
+  // The native screensaver's launcher exited; true when that settles it. Stopped
+  // by this service or the lock: no meaning. With the user away and active
+  // again (the cycle monitor saw input) it was dismissed: the user is back,
+  // even inside the launch's own-action grace, where that input was ignored.
+  // As stock Omarchy 4.6 does (5c3303b84). Exit 0 with the user still idle is
+  // a launcher that declined (one already running, session locked) or a
+  // screensaver whose monitors went away. Any other code is a failure, left to
+  // the caller.
+  function handleNativeScreensaverExit(exitCode) {
+    if (root.screensaverStopExpected) {
+      root.screensaverStopExpected = false
+      logEvent("screensaver-closed", "stopped by the service")
+      return true
+    }
+    if (root.away && !root.cycleIdle) {
+      userReturned("screensaver-dismissed")
+      return true
+    }
+    if (exitCode !== 0) return false
+    logEvent("screensaver-closed", root.away ? "user still idle" : "user here")
+    return true
+  }
+
+  // Not over a screensaver that is up, nor on a user who is active: the
   // cycle monitor, unlike the watch monitor, stays active after any input.
   function retryScreensaver() {
     if (!root.cycleEnabled || !root.screensaverEnabled || !root.idledThisCycle) return
-    if (root.screensaverWindowCount > 0) return
+    if (root.screensaverWindowCount > 0 || root.nativeScreensaverUp) return
     if (!root.cycleIdle) {
       logEvent("screensaver-retry-skip", "activity since the launch")
       return
@@ -405,6 +440,8 @@ Item {
   // omarchy-system-wake, and a screensaver window closing afterwards is
   // ignored because idledThisCycle is already false.
   function endIdleCycle() {
+    // Lock and sleep run omarchy-system-lock, which stops the native screensaver.
+    if (root.nativeScreensaverUp) root.screensaverStopExpected = true
     screensaverTimer.stop()
     screensaverRetryTimer.stop()
     lockTimer.stop()
@@ -598,8 +635,10 @@ Item {
   // itself only exits on a key press or on losing focus.
   readonly property real watchIdleSeconds: 0.1
   readonly property bool sleepRunning: suspendProcess.running || hibernateProcess.running
-  readonly property bool ownActionRunning: screensaverProcess.running || screensaverStopProcess.running
-    || standbyOffProcess.running || lockProcess.running || sleepRunning
+  // The native screensaver's launcher is not one: it runs until dismissed,
+  // and only its launch holds activity off (markOwnAction's grace).
+  readonly property bool ownActionRunning: (screensaverProcess.running && !nativeScreensaver)
+    || screensaverStopProcess.running || standbyOffProcess.running || lockProcess.running || sleepRunning
   readonly property bool ownActionRecent: ownActionRunning || ownActionTimer.running
 
   function markOwnAction() {
@@ -609,7 +648,7 @@ Item {
   onOwnActionRunningChanged: markOwnAction()
 
   function syncWatchMonitor() {
-    root.watchMonitor = armMonitor(root.watchMonitor, root.away || root.screensaverWindowCount > 0,
+    root.watchMonitor = armMonitor(root.watchMonitor, root.away || root.screensaverWindowCount > 0 || root.nativeScreensaverUp,
       root.watchIdleSeconds, "watch")
   }
 
@@ -720,7 +759,17 @@ Item {
     hibernateSystem("hibernate-timeout")
   }
 
+  // Native: the kill stock Omarchy 4.6 uses (pkill on the binary's path),
+  // and the launcher's shell too, in case it has not started the binary yet.
   function stopScreensaver(reason) {
+    if (root.nativeScreensaver) {
+      if (!screensaverProcess.running) return
+      logEvent("screensaver-stop", reason + " (native)")
+      root.screensaverStopExpected = true
+      runProcess(screensaverStopProcess, "screensaver-stop", root.nativeScreensaverStopCommand)
+      screensaverProcess.running = false
+      return
+    }
     if (root.screensaverWindowCount === 0) return
     logEvent("screensaver-stop", reason + " (windows=" + root.screensaverWindowCount + ")")
     resetScreensaverWindows()
@@ -729,7 +778,7 @@ Item {
 
   function userReturned(reason) {
     logEvent("user-returned", reason)
-    var hadScreensaver = root.screensaverWindowCount > 0
+    var hadScreensaver = root.screensaverWindowCount > 0 || root.nativeScreensaverUp
     if (hadScreensaver) stopScreensaver(reason)
     cancelIdleCycle(reason)
     endAway(reason)
@@ -835,6 +884,11 @@ Item {
   // config change has Hyprland re-apply monitor state, which switches DPMS
   // back on. So the service waits for the screensaver scripts to be gone before
   // it turns the monitors off.
+  // Native screensaver: omarchy-system-lock's own stop (Omarchy 4.6): the
+  // binary exits and restores the cursor on TERM; killed after 1 s, the
+  // cursor is restored here. Also run ahead of the DPMS off, for the same
+  // reason as the terminal one.
+  readonly property string nativeScreensaverStopCommand: "s='[/]usr/lib/omarchy-screensaver/omarchy-screensaver'; if pkill -f \"$s\" 2>/dev/null; then timeout 1s pidwait -f \"$s\" 2>/dev/null || pkill -KILL -f \"$s\" 2>/dev/null || true; hyprctl eval 'hl.config({ cursor = { invisible = false } })' >/dev/null 2>&1 || hyprctl keyword cursor:invisible false >/dev/null 2>&1 || true; fi"
   readonly property string screensaverStopCommand: "pkill -x ttfx 2>/dev/null || true; timeout 1s pidwait -x ttfx 2>/dev/null || true; pkill -f '[o]rg.omarchy.screensaver' 2>/dev/null || true; timeout 2s pidwait -f '[o]marchy-screensaver$' 2>/dev/null || true"
 
   function standbyDisplays(reason) {
@@ -842,6 +896,7 @@ Item {
     logEvent("standby", "displays off (" + (reason || "requested") + ")")
     markOwnAction()
     var tracked = root.screensaverWindowCount
+    if (root.nativeScreensaverUp) root.screensaverStopExpected = true
     screensaverLaunchGraceTimer.stop()
     screensaverRetryTimer.stop()
     root.screensaverStartedThisCycle = false
@@ -874,7 +929,8 @@ Item {
   function runDisplaysStep(step) {
     root.displaysStep = step
     var started = step === "on" ? runProcess(standbyOnProcess, "standby-on", root.dpmsOnCommand)
-      : runProcess(standbyOffProcess, "standby-" + step, step === "cleanup" ? root.screensaverStopCommand : root.standbyOffCommand)
+      : runProcess(standbyOffProcess, "standby-" + step, step === "cleanup"
+        ? (root.nativeScreensaver ? root.nativeScreensaverStopCommand : root.screensaverStopCommand) : root.standbyOffCommand)
     if (!started) root.displaysStep = ""
   }
 
@@ -1544,6 +1600,9 @@ Item {
   }
 
   onCycleEnabledChanged: syncMonitors()
+  // The watch monitor stays armed while a native screensaver is up, so input
+  // it never sees (a media key) still closes it.
+  onNativeScreensaverUpChanged: syncWatchMonitor()
   onFirstIdleTimeoutSecondsChanged: syncMonitors()
   // Switching standby off (or pausing it) with the monitors already dark would
   // leave nothing armed to wake them: bring them back first.
@@ -1591,7 +1650,14 @@ Item {
   Timer {
     id: lockTimer
     repeat: false
-    onTriggered: if (root.cycleEnabled && root.lockEnabled && root.idledThisCycle) root.lockSystem("lock-timeout")
+    onTriggered: {
+      if (!root.cycleEnabled || !root.lockEnabled || !root.idledThisCycle) return
+      // Native: a deadline inside the launch grace does not lock a user who
+      // is already back (stock Omarchy 4.6, a87ab405c).
+      if (root.nativeScreensaver && root.screensaverStartedThisCycle && screensaverLaunchGraceTimer.running && !root.cycleIdle)
+        root.userReturned("activity")
+      else root.lockSystem("lock-timeout")
+    }
   }
 
   // Interval set by handleLockExit.
@@ -1627,9 +1693,11 @@ Item {
     interval: 3000
     repeat: false
     onTriggered: {
-      if (root.cycleEnabled && root.idledThisCycle && root.screensaverStartedThisCycle && root.screensaverWindowCount === 0 && !root.cycleIdle) {
-        root.cancelIdleCycle("screensaver-not-running")
-      }
+      if (!root.cycleEnabled || !root.idledThisCycle || !root.screensaverStartedThisCycle || root.cycleIdle) return
+      // Native: there are no windows to wait for; the grace ends with the
+      // user active, so they are back (stock Omarchy 4.6, c1e9e5ccc).
+      if (root.nativeScreensaver) root.userReturned("activity")
+      else if (root.screensaverWindowCount === 0) root.cancelIdleCycle("screensaver-not-running")
     }
   }
 
@@ -1647,7 +1715,7 @@ Item {
     repeat: false
     onTriggered: {
       if (root.ownActionRunning) return
-      if ((root.away || root.screensaverWindowCount > 0) && root.watchMonitor && !root.watchIdle)
+      if ((root.away || root.screensaverWindowCount > 0 || root.nativeScreensaverUp) && root.watchMonitor && !root.watchIdle)
         root.handleInput("activity")
       // After this handler: the timer counts as running inside it.
       if (root.overdueDeferred) Qt.callLater(root.scheduleDeferredStages)

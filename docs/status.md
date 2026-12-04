@@ -12,7 +12,20 @@ Budget 15 KB.
 | `main` on GitHub | 1.6.2, tag `v1.6.2` |
 | Branch `fix/fresh-entry-and-lock-confirm` | 1.6.3, local, not merged or pushed: the two Medium findings of the marketplace review of 1.6.2 (writes over a CLI change, lock marked done before it is confirmed) and the same defect in standby, suspend, hibernate and screensaver. Node tests only (76) |
 | Installed copy | 1.6.0 plus the 1.6.1 working files (`AccentSwitch.qml`, `Panel.qml`) copied in; `omarchy plugin update` after approval |
+| Branch `feat/native-screensaver-46` | Local, not released, needs a live run on 4.6.0. Native screensaver support beside the 4.5 path (decision "Native screensaver of Omarchy 4.6 beside the terminal one"); 57 headless tests, 4.5 behaviour unchanged. Live check on a 4.6.0 machine below |
 | Not checked live | 1.6.2 ran only in the headless service tests (44) and the review reproductions. The screen was locked during the release, so the shell was not restarted. Live check steps: two quick IPC timeout writes on stages that are off, both must reach `shell.json` |
+
+## Live check of `feat/native-screensaver-46` on Omarchy 4.6.0
+
+Install the branch in the plugin clone, `omarchy restart shell` with no screensaver up, then:
+1. `omarchy-shell idle status | jq .screensaverMode` is `"native"`; `test -x /usr/lib/omarchy-screensaver/omarchy-screensaver`.
+2. Screensaver 1 min, lock 3 min, Stay Awake off. Leave it: the screensaver comes up, `processes.screensaver` true, `ownActionRecent` false after 2 s.
+3. One mouse move dismisses it: the log shows `user-returned: screensaver-dismissed` or `activity`, `away` false, no lock 3 min later.
+4. Leave it again and stay away: the lock comes at 3 min and the screensaver is gone (`pgrep -f '[/]usr/lib/omarchy-screensaver/omarchy-screensaver'` empty), `away` still true.
+5. Standby 2 min with the screensaver up: the screensaver closes, then the monitors go dark and stay dark; the cursor shows after the wake.
+6. Screensaver up, `omarchy-shell idle disable` (Stay Awake): it stays up; a media key closes it with the pkill (`screensaver-stop: activity (native)`).
+7. `omarchy-shell idle screensaver`, wait 60 s: the launcher is not killed (`process-timeout` absent from the log).
+8. On 4.5.0 the same build shows `"terminal"` and behaves as 1.6.2.
 
 ## Pending
 

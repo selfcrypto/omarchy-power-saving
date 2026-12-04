@@ -909,3 +909,243 @@ test("the native screensaver is used when its binary is there and executable", {
   assert.ok(fs.readFileSync(require("node:path").join(__dirname, "..", "Service.qml"), "utf8")
     .includes('"/usr/lib/omarchy-screensaver/omarchy-screensaver"'))
 })
+
+// Omarchy 4.6 native screensaver. The stand-in launcher stays "running" until
+// the test ends it with exitLauncher, which does what the real onExited does.
+// cycleMonitor.isIdle and watchMonitor.isIdle say whether the user is idle.
+const native = `
+  applyScreensaverMode(true)
+  function exitLauncher(code) {
+    screensaverProcess.running = false
+    processExited("screensaver", code, 0)
+    handleScreensaverLaunchExit(code)
+  }
+  function goAway() {
+    cycleMonitor.isIdle = true
+    noteIdle(firstIdleTimeoutSeconds)
+    watchMonitor.isIdle = true
+    startIdleCycle()
+  }
+  var nativeKill = "[/]usr/lib/omarchy-screensaver/omarchy-screensaver"
+`
+
+test("native: the launcher has no time limit and is not an own action", { skip }, () => {
+  const r = run(native + `
+    config({ screensaver: 150, lock: 300, lockEnabled: true })
+    goAway()
+    result("command", screensaverProcess.command)
+    result("up", nativeScreensaverUp)
+    result("ownActionRunning", ownActionRunning)
+    result("launchGrace", ownActionTimer.running)
+    result("mode", JSON.parse(statusJson()).screensaverMode)
+    done()
+  `)
+  assert.deepStrictEqual(r.command.slice(0, 2), ["bash", "-lc"])
+  assert.match(r.command[2], /omarchy-launch-screensaver \|\| exit 4/)
+  assert.deepStrictEqual([r.up, r.ownActionRunning, r.launchGrace, r.mode], [true, false, true, "native"])
+})
+
+test("native: input during the launch grace is held for its end, as on 4.5", { skip }, () => {
+  const r = run(native + `
+    config({ screensaver: 150, lock: 300, lockEnabled: true })
+    goAway()
+    // Activity the launch itself causes, and nothing after it.
+    watchMonitor.isIdle = false
+    handleActivity("watch")
+    watchMonitor.isIdle = true
+    result("awayInGrace", away)
+    after(3300, function() {
+      result("awayAfterGrace", away)
+      result("launcherRunning", screensaverProcess.running)
+      result("lockTimer", lockTimer.running)
+      lockTimer.stop()
+      done()
+    })
+  `)
+  assert.deepStrictEqual(r, { awayInGrace: true, awayAfterGrace: true, launcherRunning: true, lockTimer: true })
+})
+
+test("native: a user who stays active through the launch grace is back at its end", { skip }, () => {
+  const r = run(native + `
+    config({ screensaver: 150, lock: 300, lockEnabled: true })
+    goAway()
+    cycleMonitor.isIdle = false
+    handleActivity("cycle")
+    result("awayInGrace", away)
+    after(3300, function() {
+      result("away", away)
+      result("stop", screensaverStopProcess.command.join(" ").indexOf(nativeKill) >= 0)
+      result("lockTimer", lockTimer.running)
+      done()
+    })
+  `)
+  assert.deepStrictEqual(r, { awayInGrace: true, away: false, stop: true, lockTimer: false })
+})
+
+test("native: the launcher's exit is the user back, and no lock follows", { skip }, () => {
+  const r = run(native + `
+    config({ screensaver: 150, lock: 152, lockEnabled: true })
+    goAway()
+    after(1700, function() {
+      // A key press dismisses it; the launcher exits.
+      cycleMonitor.isIdle = false
+      exitLauncher(0)
+      result("away", away)
+      result("cycle", idledThisCycle)
+      result("event", lastEvent)
+      after(1500, function() {
+        result("locked", lockProcess.command.length > 0)
+        done()
+      })
+    })
+  `)
+  assert.strictEqual(r.away, false)
+  assert.strictEqual(r.cycle, false)
+  assert.strictEqual(r.locked, false)
+})
+
+test("native: a dismissal inside the launch grace is the user back", { skip }, () => {
+  const r = run(native + `
+    config({ screensaver: 150, lock: 300, lockEnabled: true })
+    goAway()
+    after(300, function() {
+      cycleMonitor.isIdle = false
+      handleActivity("cycle")
+      result("ignored", away)
+      exitLauncher(0)
+      result("away", away)
+      result("lockTimer", lockTimer.running)
+      done()
+    })
+  `)
+  assert.deepStrictEqual(r, { ignored: true, away: false, lockTimer: false })
+})
+
+test("native: a launcher that declined (exit 0, user still idle) changes nothing", { skip }, () => {
+  const r = run(native + `
+    config({ screensaver: 150, lock: 300, lockEnabled: true })
+    goAway()
+    exitLauncher(0)
+    result("away", away)
+    result("lockTimer", lockTimer.running)
+    result("retry", screensaverRetryTimer.running)
+    lockTimer.stop()
+    done()
+  `)
+  assert.deepStrictEqual(r, { away: true, lockTimer: true, retry: false })
+})
+
+test("native: a launcher that failed is tried again, and never over a running screensaver", { skip }, () => {
+  const r = run(native + `
+    config({ screensaver: 150, lock: 900, lockEnabled: true })
+    goAway()
+    exitLauncher(4)
+    result("retryInterval", screensaverRetryTimer.running ? screensaverRetryTimer.interval : 0)
+    retryScreensaver()
+    result("retrying", nativeScreensaverUp)
+    // It stays up now: a retry timer left over would find it running.
+    var starts = 0
+    screensaverProcess.runningChanged.connect(function() { starts++ })
+    retryScreensaver()
+    result("startsWhileUp", starts)
+    result("retryWhileUp", screensaverRetryTimer.running)
+    // Dismissed in the end: the user is back, whatever the code.
+    cycleMonitor.isIdle = false
+    exitLauncher(0)
+    result("away", away)
+    result("retryAfterDismissal", screensaverRetryTimer.running)
+    done()
+  `)
+  assert.deepStrictEqual(r, { retryInterval: 5000, retrying: true, startsWhileUp: 0, retryWhileUp: false,
+    away: false, retryAfterDismissal: false })
+})
+
+test("native: a user who stays away is locked at the lock time", { skip }, () => {
+  const r = run(native + `
+    config({ screensaver: 150, lock: 152, lockEnabled: true })
+    goAway()
+    after(2600, function() {
+      result("locked", JSON.stringify(lockProcess.command).indexOf("omarchy-system-lock") >= 0)
+      result("stopExpected", screensaverStopExpected)
+      // omarchy-system-lock stops the screensaver: not a return.
+      exitLauncher(143)
+      result("away", away)
+      done()
+    })
+  `)
+  assert.deepStrictEqual(r, { locked: true, stopExpected: true, away: true })
+})
+
+test("native: a lock deadline inside the launch grace does not lock a user who is back", { skip }, () => {
+  const r = run(native + `
+    config({ screensaver: 150, lock: 152, lockEnabled: true })
+    goAway()
+    // A media key the overlay never sees, inside the own-action grace.
+    cycleMonitor.isIdle = false
+    after(2600, function() {
+      result("locked", lockProcess.command.length > 0)
+      result("away", away)
+      result("stop", screensaverStopProcess.command.join(" ").indexOf(nativeKill) >= 0)
+      done()
+    })
+  `)
+  assert.deepStrictEqual(r, { locked: false, away: false, stop: true })
+})
+
+test("native: standby stops the screensaver with the 4.6 command before the monitors go off", { skip }, () => {
+  const r = run(native + `
+    config({ screensaver: 150, lock: 300, lockEnabled: true })
+    goAway()
+    standbyDisplays("test")
+    result("cleanup", standbyOffProcess.command.join(" ").indexOf(nativeKill) >= 0)
+    result("noTerminalKill", standbyOffProcess.command.join(" ").indexOf("ttfx") < 0)
+    standbyOffProcess.running = false
+    displaysStepDone()
+    result("off", standbyOffProcess.command.join(" ").indexOf("dpms") >= 0)
+    // The killed screensaver's launcher exits: not a return.
+    exitLauncher(143)
+    result("away", away)
+    result("lockTimer", lockTimer.running)
+    lockTimer.stop()
+    done()
+  `)
+  assert.deepStrictEqual(r, { cleanup: true, noTerminalKill: true, off: true, away: true, lockTimer: true })
+})
+
+test("native: after Stay Awake the next input closes the screensaver with the 4.6 command", { skip }, () => {
+  const r = run(native + `
+    config({ screensaver: 150, lock: 300, lockEnabled: true })
+    goAway()
+    applyStayAwake(true, false, "test")
+    result("away", away)
+    result("keptForTheUser", screensaverStopProcess.command.length === 0)
+    result("watch", watchMonitor !== null)
+    after(1700, function() {
+      // A media key: the overlay never sees it, the watch monitor does.
+      watchMonitor.isIdle = false
+      handleActivity("watch")
+      result("stop", screensaverStopProcess.command.join(" ").indexOf(nativeKill) >= 0)
+      result("launcherEnded", screensaverProcess.running)
+      done()
+    })
+  `)
+  assert.deepStrictEqual(r, { away: false, keptForTheUser: true, watch: true, stop: true, launcherEnded: false })
+})
+
+// Real process: the native launcher outlives the screensaver's 1 s limit.
+test("native: the launcher is not killed by the helper limit", { skip }, () => {
+  const r = run(`
+    applyScreensaverMode(true)
+    var launcher = Qt.createQmlObject("import Quickshell.Io; Process {}", root)
+    var started = Date.now()
+    launcher.exited.connect(function(exitCode) {
+      result("endedAfterMs", Date.now() - started)
+      result("exitCode", exitCode)
+      done()
+    })
+    helperSeconds = Object.assign({}, helperSeconds, { "screensaver": 1 })
+    runProcess(launcher, "screensaver", "sleep 2.5")
+  `)
+  assert.ok(r.endedAfterMs >= 2400, String(r.endedAfterMs))
+  assert.strictEqual(r.exitCode, 0)
+})
