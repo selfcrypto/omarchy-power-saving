@@ -203,11 +203,12 @@ Item {
   // TERM would outlive it. So after a timeout (124, or 137 from its KILL) the
   // group gets up to 2 s more and then KILL, and the helper counts as running
   // until then. The id cannot be reused while a member of the group lives,
-  // and KILL is only sent right after `kill -0` found one. POSIX sh only.
+  // and KILL is only sent right after `kill -0` found one. POSIX sh only:
+  // the group id goes to kill without "--", which dash refuses.
   readonly property string helperSupervisor: "timeout -k 2 \"$1\" bash -lc \"$2\" & p=$!; wait \"$p\"; rc=$?; "
     + "if [ \"$rc\" -eq 124 ] || [ \"$rc\" -eq 137 ]; then i=0; "
-    + "while kill -0 -- \"-$p\" 2>/dev/null; do "
-    + "if [ \"$i\" -ge 20 ]; then kill -KILL -- \"-$p\" 2>/dev/null; break; fi; "
+    + "while kill -0 \"-$p\" 2>/dev/null; do "
+    + "if [ \"$i\" -ge 20 ]; then kill -KILL \"-$p\" 2>/dev/null; break; fi; "
     + "sleep 0.1; i=$((i + 1)); done; fi; exit \"$rc\""
   property bool autoDisabledStockIdle: false
   property string lastEvent: "starting"
