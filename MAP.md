@@ -10,7 +10,7 @@ grep it). This file says what each file is for and where to go for a kind of cha
 | When a stage fires, what it does | `Service.qml` (`syncMonitors`, `scheduleAwayStage`, `startIdleCycle`) | README "Behaviour" |
 | Suspend and hibernate never both on | `IdleModel.js` (`EXCLUSIVE`, `exclusiveSettings`), `Service.qml` (`mutateIdleConfig`, `setGatedStage`) | `tests/idle-model.test.js` |
 | Which stage times are allowed | `IdleModel.js` (`GROUP_ORDER`, `timeoutBounds`), `Service.qml` (`setStageTimeout`, `timeoutWhenEnabled`) | `tests/idle-model.test.js`, README "Order within a group" |
-| Switching a stage on or off | `Service.qml` (`setStageEnabled`, `setGatedStage`) | |
+| Switching a stage on or off | `Service.qml` (`setStageEnabled`, `setGatedStage`) | `tests/service.test.js` |
 | How a config write lands, writes close together | `Service.qml` (`mutateIdleConfig`, `pendingEntries`, `applyShellConfigText`), `IdleModel.js` (`entryInEffect`, `pendingAfterLoad`) | `tests/idle-model.test.js` |
 | Config keys and their defaults | `Service.qml` (`default*Seconds`), `IdleModel.js` (`STAGE_KEYS`, `mergedStageConfig`) | README "Configuration" |
 | An IPC call | `Service.qml` (`IpcHandler`, target `idle`) | README "IPC" |
@@ -33,5 +33,7 @@ grep it). This file says what each file is for and where to go for a kind of cha
 | `AccentSwitch.qml` | On/off switch of the panel: stock size, accent track when on |
 | `IdleModel.js` | Pure helpers: config parsing, stage order and bounds, summaries |
 | `tests/idle-model.test.js` | Stage bounds, clamping, summary order, config writes before a reload |
+| `tests/service.test.js` | `Service.qml` run headless through its own functions and bindings; skipped without quickshell |
+| `tests/service-harness.js` | Builds that headless service from `Service.qml` with inert processes, monitors and file views |
 | `manifest.json` | Plugin id, version, marketplace descriptions, entry points |
 | `preview.png` | Marketplace image, 1920×960, made from a screenshot of the panel |

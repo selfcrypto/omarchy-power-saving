@@ -141,7 +141,7 @@ Power saving: a bar icon (highlighted while "stay awake" is on) with a panel
 - component ThenHibernateRow L284: read-only, since the plugin cannot set it, and says how to on hover.
 - component StageGroup L381
 
-## Service.qml (1414 lines)
+## Service.qml (1416 lines)
 Power-saving idle service in five stages, each with its own switch and
 - property shell L59: Injected by omarchy-shell (the service loader).
 - property home L61
@@ -292,18 +292,29 @@ Power-saving idle service in five stages, each with its own switch and
 - function note L866
 - function setStageEnabled L871
 - function setGatedStage L912: `extra`, when given, changes more keys in the same write.
-- function persistStayAwake L930
-- function refreshStayAwakeState L945
-- function applyShellConfigText L949
-- function refreshScreensaverToggle L960
-- function applyScreensaverOff L964
-- function applyStayAwake L972
-- function handleStockIdle L999: this one stays paused instead of fighting them for the setting.
-- function setIdleEnabled L1015
-- function armMonitor L1047
-- function syncMonitors L1064
+- function persistStayAwake L932
+- function refreshStayAwakeState L947
+- function applyShellConfigText L951
+- function refreshScreensaverToggle L962
+- function applyScreensaverOff L966
+- function applyStayAwake L974
+- function handleStockIdle L1001: this one stays paused instead of fighting them for the setting.
+- function setIdleEnabled L1017
+- function armMonitor L1049
+- function syncMonitors L1066
 
 ## tests/idle-model.test.js (187 lines)
 Stage order within a group: `node --test tests/`.
 - function states L6
 - function fakeService L141: and the plugin sees the file only when `reload` runs.
+
+## tests/service-harness.js (113 lines)
+Runs Service.qml's own properties, functions, timers and change handlers in
+- function quickshellAvailable L21
+- function block L25
+- function serviceQml L32
+- function runService L89
+
+## tests/service.test.js (24 lines)
+Service.qml run headless (tests/service-harness.js). Skipped without quickshell.
+- function run L8

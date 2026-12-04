@@ -131,3 +131,8 @@ Titles are never changed once cited from another file.
 **Decision.** `mutateIdleConfig` keeps every entry it wrote that the file has not shown yet (`pendingEntries`). The newest is the entry in effect for reads and for the next write. A reload that shows one of them drops it and the older ones; a reload that shows none of them is an outside edit, and the file wins.
 **Why.** The host replaces the whole entry on each write and the plugin sees the file only after an async reload, so a second write in that window started from the old entry and undid the first. Raised by the marketplace review of 1.6.1, listed since the Fable review of 2026-10-22.
 **Alternative rejected.** A queue with one write in flight: every caller checks bounds and answers from current state synchronously (panel, IPC), so queued writes would need re-evaluation and async answers, and reads would stay stale until the reload.
+
+## 2026-12-04 · Service tests run Service.qml headless
+**Decision.** `tests/service-harness.js` builds a Quickshell file from `Service.qml`'s own properties, functions, timers and change handlers, with processes, idle monitors and file views replaced by inert objects and a fake host writer, and runs it offscreen with a temp HOME. `tests/service.test.js` holds the tests; they are skipped where `quickshell` is not installed.
+**Why.** The pure helper tests passed while `setGatedStage` lost its "moved to" notice (Codex review of `fix/settings-write-race`). Taken from Codex's reproduction script.
+**Alternative rejected.** Loading `Service.qml` whole: it needs the shell's `qs.*` imports and starts real processes and file watchers.

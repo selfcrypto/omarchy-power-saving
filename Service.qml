@@ -910,7 +910,9 @@ Item {
   // Turning suspend or hibernate on turns the other off in the same write.
   // `extra`, when given, changes more keys in the same write.
   function setGatedStage(name, enabled, extra) {
-    var seconds = enabled ? timeoutWhenEnabled(name) : stageTimeout(name)
+    // Read before the write: once written, the pending entry already has the new time.
+    var before = stageTimeout(name)
+    var seconds = enabled ? timeoutWhenEnabled(name) : before
     var other = enabled ? IdleModel.exclusiveWith(name) : ""
     var otherWasOn = other !== "" && stageEnabled(other)
     var written = mutateIdleConfig(name + " " + (enabled ? "on" : "off"), function(idle) {
@@ -921,7 +923,7 @@ Item {
     })
     if (!written) return false
     var notes = []
-    if (seconds !== stageTimeout(name)) notes.push(IdleModel.stageLabel(name) + " moved to " + IdleModel.durationText(seconds))
+    if (seconds !== before) notes.push(IdleModel.stageLabel(name) + " moved to " + IdleModel.durationText(seconds))
     if (otherWasOn) notes.push(IdleModel.stageLabel(other) + " switched off")
     if (notes.length) note(notes.join(" · "))
     return true

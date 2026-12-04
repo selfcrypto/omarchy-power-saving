@@ -1,6 +1,7 @@
 # Testing
 
-Unit tests for the pure helpers:
+Unit tests for the pure helpers, and service tests that run `Service.qml` headless in Quickshell
+(offscreen, temp HOME, no process, monitor or file is real; skipped when `quickshell` is missing):
 
 ```bash
 node --test tests/
