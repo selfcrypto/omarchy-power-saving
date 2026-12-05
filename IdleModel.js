@@ -262,7 +262,7 @@ var STAGE_KEYS = ["screensaver", "standby", "lock", "suspend", "lockEnabled", "s
 function barEntrySettings(barConfig, id) {
   var layout = barConfig && barConfig.layout ? barConfig.layout : null
   if (!layout) return {}
-  var sections = ["left", "center", "right"]
+  var sections = ["left", "centerBegin", "center", "centerEnd", "right", "tray"]
   for (var s = 0; s < sections.length; s++) {
     var entries = Array.isArray(layout[sections[s]]) ? layout[sections[s]] : []
     for (var i = 0; i < entries.length; i++) {
