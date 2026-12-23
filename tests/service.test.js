@@ -1354,6 +1354,11 @@ const transitions = {
   "a suspend call": `suspendSystem("ipc", true)`,
   "a hibernate call": `hibernateSystem("ipc", true)`,
   "a new absence": `endAway("test"); idledThisCycle = false; noteIdle(100)`,
+  "its stage switched off": `if (stages[stage] === stages.screensaver) setStageEnabled("screensaver", false); else {
+    var off = {}
+    off[stage + "Enabled"] = false
+    config(settings(off))
+  }`,
   "the cycle switched off": `applyScreensaverOff(true, "test"); config(settings({ lockEnabled: false, suspendEnabled: true }))`,
   "stay awake": `applyStayAwake(true, false, "test")`
 }
@@ -1440,6 +1445,56 @@ test("a refused suspend counts the exit of a lock helper from before the call", 
     done()
   `)
   assert.deepStrictEqual(r, { lockRunning: true, retry: true })
+})
+
+test("a stage switched off and on again during the absence starts over", { skip }, () => {
+  const r = run(lifecycle + `
+    var out = {}
+    var names = ["screensaver", "lock", "standby", "suspend"]
+    for (var i = 0; i < names.length; i++) {
+      var stage = names[i]
+      goAway(stage, 400)
+      stages[stage].start()
+      stages[stage].fail()
+      screensaverProcess.running = false
+      ownActionTimer.stop()
+      if (stage === "suspend") { endProcess(lockProcess, 0, handleLockExit); ownActionTimer.stop() }
+      if (stage === "screensaver") {
+        applyScreensaverOff(true, "test")
+        applyScreensaverOff(false, "test")
+        out[stage] = screensaverTimer.running
+      } else {
+        var off = { suspendEnabled: stage !== "suspend" }
+        off[stage + "Enabled"] = false
+        config(settings(off))
+        config(settings({ suspendEnabled: true }))
+        out[stage] = { lock: lockRetryTimer, standby: standbyAwayTimer, suspend: suspendAwayTimer }[stage].running
+      }
+      userReturned("activity")
+      standbyOnProcess.running = false
+      displaysStep = ""
+      displaysRequestQueued = false
+      wakeProcess.running = false
+      ownActionTimer.stop()
+    }
+    result("startedOver", out)
+    done()
+  `)
+  assert.deepStrictEqual(r.startedOver, { screensaver: true, lock: true, standby: true, suspend: true })
+})
+
+test("a confirmed lock is not taken up again when its stage is switched off and on", { skip }, () => {
+  const r = run(lifecycle + `
+    goAway("suspend", 210)
+    lockSystem("lock-timeout")
+    endProcess(lockProcess, 0, handleLockExit)
+    config(settings({ lockEnabled: false, suspendEnabled: true }))
+    config(settings({ suspendEnabled: true }))
+    result("away", away)
+    result("retry", lockRetryTimer.running || lockProcess.running)
+    done()
+  `)
+  assert.deepStrictEqual(r, { away: true, retry: false })
 })
 
 // Input during an own action is ignored until its grace ends, so the user may

@@ -176,6 +176,7 @@ Item {
   // the next one waits lockRetrySeconds[lockRetries] (lockRetryTimer).
   property int lockRetries: 0
   readonly property var lockRetrySeconds: [5, 15, 30]
+  property bool lockConfirmedThisAway: false
   // The attempt a stage has open, by stage ("screensaver", "lock", "standby"):
   // the absence it belongs to and both clocks at its start (beginAttempt). A
   // helper's exit and a retry timer count only while it is there and valid
@@ -395,6 +396,41 @@ Item {
     standbyDisplays("standby-retry")
   }
 
+  // A stage switched off or on during an absence. Off, its retry ends and it
+  // counts as not fired, so on again it starts over from awaySince.
+  function screensaverSwitched() {
+    if (root.screensaverEnabled || !screensaverRetryTimer.running) return
+    cancelRetries(["screensaver"])
+    root.screensaverStartedThisCycle = false
+  }
+
+  // The lock cycle does not start twice in an absence, so a lock that was
+  // never confirmed is taken up again by its retry timer.
+  function lockSwitched() {
+    if (!root.lockEnabled) {
+      cancelRetries(["lock"])
+      return
+    }
+    if (!root.away || !root.cycleDoneThisAway || root.lockConfirmedThisAway || root.sleepRunning) return
+    root.lockRetries = 0
+    beginAttempt("lock")
+    scheduleLockRetry()
+  }
+
+  function standbySwitched() {
+    if (root.standbyArmed) return
+    cancelRetries(["standby"])
+    root.standbyFiredThisAway = false
+  }
+
+  function sleepStageSwitched(label) {
+    if (root[label + "Armed"]) return
+    root[label + "FiredThisAway"] = false
+    if (root.sleepRetryStage !== label || !sleepRetryTimer.running) return
+    cancelRetries(["sleep"])
+    root.sleepCallAt = 0
+  }
+
   // ------------------------------------------------------ screensaver/lock
 
   // Never onto dark monitors. A DisplayPort monitor in DPMS off can drop its
@@ -602,6 +638,7 @@ Item {
     if (exitCode === 0) {
       logEvent("lock-confirmed")
       root.lockRetries = 0
+      root.lockConfirmedThisAway = attemptOpen("lock")
       cancelRetries(["lock"])
       return
     }
@@ -785,6 +822,7 @@ Item {
   function resetStageAttempts() {
     cancelRetries(root.retryStages)
     root.lockRetries = 0
+    root.lockConfirmedThisAway = false
     root.standbyRetries = 0
     root.sleepRetries = 0
     root.standbyFiredThisAway = false
@@ -1756,18 +1794,31 @@ Item {
   // leave nothing armed to wake them: bring them back first.
   onStandbyArmedChanged: {
     if (!standbyArmed) wakeDisplays("standby-disarmed")
+    standbySwitched()
     syncMonitors()
   }
   onStandbyTimeoutSecondsChanged: syncMonitors()
-  onSuspendArmedChanged: syncMonitors()
+  onSuspendArmedChanged: {
+    sleepStageSwitched("suspend")
+    syncMonitors()
+  }
   onSuspendTimeoutSecondsChanged: syncMonitors()
-  onHibernateArmedChanged: syncMonitors()
+  onHibernateArmedChanged: {
+    sleepStageSwitched("hibernate")
+    syncMonitors()
+  }
   onHibernateTimeoutSecondsChanged: syncMonitors()
   // Screensaver and lock changes that leave the first deadline where it was
   // re-arm nothing, but a running cycle reschedules them (scheduleCycleStages).
-  onScreensaverEnabledChanged: syncMonitors()
+  onScreensaverEnabledChanged: {
+    screensaverSwitched()
+    syncMonitors()
+  }
   onScreensaverTimeoutSecondsChanged: syncMonitors()
-  onLockEnabledChanged: syncMonitors()
+  onLockEnabledChanged: {
+    lockSwitched()
+    syncMonitors()
+  }
   onLockTimeoutSecondsChanged: syncMonitors()
 
   Timer {
