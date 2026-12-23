@@ -46,6 +46,9 @@ Language servers: `qmlls-lsp`, `typescript-lsp` for `IdleModel.js` and the node 
 - A rename goes reference by reference from `findReferences`, never as a text replacement over files.
 - "No LSP server available" is reported and fixed before going on (`claude-lsp-check` tests every
   server), never worked around with grep.
+- Every session and every agent uses the server whenever it is installed; one that answers wrongly
+  (no references across files, false diagnostics) is a defect fixed before work continues
+  (`repo-docs doctor` tests it), never a reason to use grep.
 
 ## Session protocol
 
