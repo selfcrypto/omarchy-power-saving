@@ -17,7 +17,7 @@ Budget 15 KB.
 
 ## Live check of 1.6.3 on Omarchy 4.6 (this desktop has 4.6.2)
 
-None done yet, all with Kike at the desk. Copy the branch into the plugin clone, `omarchy restart shell` with no
+Done on 2026-12-23 with the branch copied into the plugin clone: 1 (`native`), 2, 3, 4 (lock at 180 s, `lock-confirmed` 123 ms later, no timeout, retry or refusal in the log) and 9. Kike has not yet said whether the screensaver was drawn on both monitors and the cursor was visible after the unlock. Not done: 5, 6, 7, 8. All with Kike at the desk. Copy the branch into the plugin clone, `omarchy restart shell` with no
 screensaver up (`docs/runbooks/testing.md`). Stay Awake off, screensaver 60 s, lock 180 s, standby and
 suspend off, old values noted first. No open terminal, editor or agent may have the screensaver's layer
 namespace on its command line: the binary then declines to start (`screensaver-unconfirmed` in the log).
