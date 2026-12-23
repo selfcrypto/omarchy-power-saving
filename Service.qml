@@ -154,6 +154,14 @@ Item {
   readonly property bool suspendIdle: suspendMonitor ? suspendMonitor.isIdle : false
   readonly property bool hibernateIdle: hibernateMonitor ? hibernateMonitor.isIdle : false
   readonly property bool watchIdle: watchMonitor ? watchMonitor.isIdle : false
+  // The cycle monitor was re-armed during this absence (a switch or time
+  // changed) and has not gone idle since: a new monitor is active until its
+  // whole timeout has run, with or without the user.
+  property bool cycleRearmedAway: false
+  // Input since the user went away, own actions included. The cycle monitor
+  // stays active after any input; the watch monitor, in its place after a
+  // re-arm, only shows input right now.
+  readonly property bool userActive: cycleRearmedAway ? watchMonitor !== null && !watchIdle : !cycleIdle
 
   property bool stayAwake: false
   property bool stayAwakeStateLoaded: false
@@ -435,9 +443,11 @@ Item {
       root.sleepCallAt = 0
       return
     }
-    var open = screensaverRetryTimer.running
+    var open = root.attempts[stage] !== undefined
     cancelRetries([stage])
     if (stage === "screensaver") {
+      root.screensaverRetries = 0
+      // One that is up (its attempt ended with the confirmation) stays known as started.
       if (open) root.screensaverStartedThisCycle = false
     } else if (stage === "standby") {
       root.standbyFiredThisAway = false
@@ -544,6 +554,7 @@ Item {
     if (!root.idledThisCycle || !root.screensaverStartedThisCycle) return
     if (exitCode === 0 || root.screensaverWindowCount > 0) {
       root.screensaverRetries = 0
+      cancelRetries(["screensaver"])
       return
     }
     logEvent("screensaver-unconfirmed", "exitCode=" + exitCode)
@@ -569,13 +580,13 @@ Item {
     applyScreensaverMode(!before)
     if (root.nativeScreensaver === before || root.screensaverStopExpected) return
     if (root.screensaverByHand) startScreensaver("mode changed")
-    else if (root.idledThisCycle && root.screensaverStartedThisCycle && root.cycleEnabled && root.screensaverEnabled && root.cycleIdle)
+    else if (root.idledThisCycle && root.screensaverStartedThisCycle && root.cycleEnabled && root.screensaverEnabled && !root.userActive)
       launchScreensaver()
   }
 
   // The native screensaver's launcher exited; true when that settles it. Stopped
   // by this service or the lock: no meaning. With the user away and active
-  // again (the cycle monitor saw input) it was dismissed: the user is back,
+  // again (userActive) it was dismissed: the user is back,
   // even inside the launch's own-action grace, where that input was ignored.
   // As stock Omarchy 4.6 does (5c3303b84). Exit 0 with the user still idle is
   // a launcher that declined (one already running, session locked) or a
@@ -587,22 +598,22 @@ Item {
       logEvent("screensaver-closed", "stopped by the service")
       return true
     }
-    if (root.away && !root.cycleIdle) {
+    if (root.away && root.userActive) {
       root.screensaverStartedThisCycle = false
       userReturned("screensaver-dismissed")
       return true
     }
     if (exitCode !== 0) return false
     logEvent("screensaver-closed", root.away ? "user still idle" : "user here")
+    cancelRetries(["screensaver"])
     return true
   }
 
-  // Not over a screensaver that is up, nor on a user who is active: the
-  // cycle monitor, unlike the watch monitor, stays active after any input.
+  // Not over a screensaver that is up, nor on a user who is active.
   function retryScreensaver() {
     if (!root.cycleEnabled || !root.screensaverEnabled || !root.idledThisCycle || !attemptOpen("screensaver")) return
     if (root.screensaverWindowCount > 0 || root.nativeScreensaverUp) return
-    if (!root.cycleIdle) {
+    if (root.userActive) {
       logEvent("screensaver-retry-skip", "activity since the launch")
       return
     }
@@ -863,6 +874,7 @@ Item {
     if (!root.away) return
     logEvent("away-end", reason || "requested")
     root.awaySince = 0
+    root.cycleRearmedAway = false
     if (root.sleepRunning && sleptSinceCall()) root.sleepHelperOutlived = true
     root.sleepCallAt = 0
     root.cycleDoneThisAway = false
@@ -1835,6 +1847,7 @@ Item {
     // rescheduled from awaySince. Ending them put the lock back by a full
     // cycle, or left a lock turned on mid-cycle unscheduled.
     var keepCycle = root.away && root.cycleMonitor !== null
+    if (cycleRearmed) root.cycleRearmedAway = keepCycle
     if (root.idledThisCycle && cycleRearmed && !keepCycle) cancelIdleCycle("monitor-rearm")
     // The away state ends when the cycle went off, or when nothing is armed
     // any more. A standby, suspend or hibernate change keeps it and
@@ -1857,6 +1870,7 @@ Item {
   // it never sees (a media key) still closes it.
   onNativeScreensaverUpChanged: syncWatchMonitor()
   onFirstIdleTimeoutSecondsChanged: syncMonitors()
+  onCycleIdleChanged: if (cycleIdle) cycleRearmedAway = false
   // Switching standby off (or pausing it) with the monitors already dark would
   // leave nothing armed to wake them: bring them back first.
   onStandbyArmedChanged: {
@@ -1939,7 +1953,7 @@ Item {
       }
       // Native: a deadline inside the launch grace does not lock a user who
       // is already back (stock Omarchy 4.6, a87ab405c).
-      if (root.nativeScreensaver && root.screensaverStartedThisCycle && screensaverLaunchGraceTimer.running && !root.cycleIdle)
+      if (root.nativeScreensaver && root.screensaverStartedThisCycle && screensaverLaunchGraceTimer.running && root.userActive)
         root.userReturned("activity")
       else root.lockSystem("lock-timeout")
     }
@@ -1978,7 +1992,7 @@ Item {
     interval: 3000
     repeat: false
     onTriggered: {
-      if (!root.cycleEnabled || !root.idledThisCycle || !root.screensaverStartedThisCycle || root.cycleIdle) return
+      if (!root.cycleEnabled || !root.idledThisCycle || !root.screensaverStartedThisCycle || !root.userActive) return
       // Native: there are no windows to wait for; the grace ends with the
       // user active, so they are back (stock Omarchy 4.6, c1e9e5ccc).
       if (root.nativeScreensaver) root.userReturned("activity")

@@ -1814,7 +1814,7 @@ const restarts = lifecycle + `
     config(stageSettings(stage, changes))
   }
 `
-for (const stage of ["lock", "standby", "suspend", "hibernate"]) {
+for (const stage of ["screensaver", "native", "lock", "standby", "suspend", "hibernate"]) {
   const key = stage === "native" ? "screensaver" : stage
   for (const state of ["retry pending", "helper in flight"])
     for (const change of ["switched off and on", "retimed"])
@@ -1922,4 +1922,102 @@ test("a confirmed standby is not repeated when its time changes", { skip }, () =
     done()
   `)
   assert.deepStrictEqual(r, { active: true, scheduled: false })
+})
+
+test("switching screensaver off and on gives its new attempt a fresh retry budget", { skip }, () => {
+  const r = run(`
+    config({ screensaver: 100, lock: 900, lockEnabled: true })
+    cycleMonitor.isIdle = true
+    noteIdle(100)
+    watchMonitor.isIdle = true
+    startIdleCycle()
+    function failLaunch() {
+      screensaverProcess.running = false
+      handleScreensaverLaunchExit(4)
+    }
+    failLaunch()
+    for (var i = 0; i < 3; i++) {
+      screensaverRetryTimer.stop()
+      retryScreensaver()
+      failLaunch()
+    }
+    result("exhausted", !screensaverRetryTimer.running)
+    ownActionTimer.stop()
+    applyScreensaverOff(true, "toggle-file")
+    applyScreensaverOff(false, "toggle-file")
+    after(150, function() {
+      result("newLaunch", screensaverProcess.running)
+      failLaunch()
+      result("newRetry", screensaverRetryTimer.running)
+      done()
+    })
+  `)
+  assert.strictEqual(r.exhausted, true)
+  assert.strictEqual(r.newLaunch, true)
+  assert.strictEqual(r.newRetry, true)
+})
+
+// A re-armed cycle monitor is active until its whole timeout runs again,
+// with nobody there: that is not the user.
+for (const kind of ["screensaver", "native"]) {
+  test("a cycle monitor re-armed during the absence is not the user back (" + kind + ")", { skip }, () => {
+    const r = run(restarts + `
+      begin("${kind}")
+      stages.screensaver.fail()
+      settle()
+      toggle("${kind}", {})
+      result("rearmed", !cycleIdle)
+      after(200, function() {
+        result("launched", screensaverProcess.running)
+        // The launch grace ends with the launch still under way.
+        after(3200, function() {
+          result("away", away)
+          result("lock", lockTimer.running)
+          endProcess(screensaverProcess, 4, handleScreensaverLaunchExit)
+          result("awayAfterExit", away)
+          result("retry", screensaverRetryTimer.running)
+          screensaverRetryTimer.stop()
+          retryScreensaver()
+          result("retried", screensaverProcess.running)
+          done()
+        })
+      })
+    `)
+    assert.deepStrictEqual(r, { rearmed: true, launched: true, away: true, lock: true, awayAfterExit: true, retry: true, retried: true })
+  })
+
+  test("input after a cycle monitor re-armed during the absence still stops the retries (" + kind + ")", { skip }, () => {
+    const r = run(restarts + `
+      begin("${kind}")
+      stages.screensaver.fail()
+      settle()
+      toggle("${kind}", {})
+      after(200, function() {
+        endProcess(screensaverProcess, 4, handleScreensaverLaunchExit)
+        watchMonitor.isIdle = false
+        screensaverRetryTimer.stop()
+        retryScreensaver()
+        result("retried", screensaverProcess.running)
+        done()
+      })
+    `)
+    assert.deepStrictEqual(r, { retried: false })
+  })
+}
+
+test("a screensaver that is up stays known as started when its stage goes off", { skip }, () => {
+  const r = run(restarts + `
+    begin("screensaver")
+    endProcess(screensaverProcess, 0, handleScreensaverLaunchExit)
+    applyScreensaverOff(true, "test")
+    result("terminal", screensaverStartedThisCycle)
+    userReturned("test")
+    applyScreensaverOff(false, "test")
+    begin("native")
+    endProcess(screensaverProcess, 0, handleScreensaverLaunchExit)
+    applyScreensaverOff(true, "test")
+    result("native", screensaverStartedThisCycle)
+    done()
+  `)
+  assert.deepStrictEqual(r, { terminal: true, native: true })
 })
