@@ -507,3 +507,112 @@ test("the user's return or the lock stage going off stops the retries", { skip }
   `)
   assert.deepStrictEqual([r.scheduled, r.afterReturn, r.lockOff], [true, false, false])
 })
+
+// Pending item 1 of docs/status.md: the same defect in the other stages, a
+// stage marked done before its helper confirmed it.
+function standbyAttempt(code) {
+  return `
+    function finishStep(code) { standbyOffProcess.running = false; displaysStepDone(code) }
+    function shellCommand(process) { return process.command[process.command.length - 1] }
+    config({ standby: 600, standbyEnabled: true, lockEnabled: false })
+    noteIdle(600)
+    fireAwayStandby()
+    finishStep(0)
+    result("offCommand", shellCommand(standbyOffProcess))
+    result("activeBefore", standbyActive)
+    finishStep(${code})
+  `
+}
+
+for (const code of [4, 124]) test("an unconfirmed standby (exit " + code + ") is tried again during the same absence", { skip }, () => {
+  const r = run(standbyAttempt(code) + `
+    result("active", standbyActive)
+    result("lastStandbyAt", lastStandbyAt)
+    result("retryInterval", standbyRetryTimer.running ? standbyRetryTimer.interval : 0)
+    standbyRetryTimer.interval = 50
+    standbyRetryTimer.restart()
+    after(300, function() {
+      result("retryStep", displaysStep)
+      finishStep(0)
+      finishStep(0)
+      result("activeAfterRetry", standbyActive)
+      result("retryAfterConfirm", standbyRetryTimer.running)
+      done()
+    })
+  `)
+  assert.match(r.offCommand, /^hyprctl eval .*dpms.* \|\| exit 4; .*\/dpms.*exit 4$/)
+  assert.deepStrictEqual([r.activeBefore, r.active, r.lastStandbyAt], [false, false, ""])
+  assert.strictEqual(r.retryInterval, 5000)
+  assert.deepStrictEqual([r.retryStep, r.activeAfterRetry, r.retryAfterConfirm], ["cleanup", true, false])
+})
+
+test("the standby retries end after three and on the user's return", { skip }, () => {
+  const r = run(standbyAttempt(4) + `
+    var intervals = [standbyRetryTimer.interval]
+    for (var i = 0; i < 3; i++) {
+      standbyRetryTimer.stop()
+      standbyDisplays("standby-retry")
+      finishStep(0)
+      finishStep(4)
+      intervals.push(standbyRetryTimer.running ? standbyRetryTimer.interval : 0)
+    }
+    result("intervals", intervals)
+    // A new absence starts over; the user's return ends its retries.
+    endAway("test")
+    noteIdle(600)
+    fireAwayStandby()
+    finishStep(0)
+    finishStep(4)
+    result("newAbsence", standbyRetryTimer.running ? standbyRetryTimer.interval : 0)
+    userReturned("activity")
+    result("afterReturn", standbyRetryTimer.running)
+    done()
+  `)
+  assert.deepStrictEqual(r.intervals, [5000, 15000, 30000, 0])
+  assert.deepStrictEqual([r.newAbsence, r.afterReturn], [5000, false])
+})
+
+test("a standby asked for by hand is not tried again", { skip }, () => {
+  const r = run(`
+    config({ standbyEnabled: false })
+    standbyDisplays("panel")
+    standbyOffProcess.running = false
+    displaysStepDone(0)
+    standbyOffProcess.running = false
+    displaysStepDone(4)
+    result("active", standbyActive)
+    result("retry", standbyRetryTimer.running)
+    done()
+  `)
+  assert.deepStrictEqual(r, { active: false, retry: false })
+})
+
+// The off step's own check, in bash with a fake sysfs and a fake hyprctl.
+test("the off step confirms only when no monitor in use reads on", { skip }, () => {
+  const fs = require("node:fs"), os = require("node:os"), path = require("node:path")
+  const { spawnSync } = require("node:child_process")
+  const command = run(`result("command", standbyOffCommand); done()`).command
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "power-saving-drm-"))
+  const attempt = (connectors, hyprctlExit) => {
+    fs.rmSync(path.join(dir, "drm"), { recursive: true, force: true })
+    for (const [name, values] of Object.entries(connectors)) {
+      fs.mkdirSync(path.join(dir, "drm", name), { recursive: true })
+      for (const [file, value] of Object.entries(values)) fs.writeFileSync(path.join(dir, "drm", name, file), value + "\n")
+    }
+    fs.writeFileSync(path.join(dir, "hyprctl"), "#!/bin/sh\nexit " + hyprctlExit + "\n", { mode: 0o755 })
+    return spawnSync("bash", ["-c", command.replaceAll("/sys/class/drm", path.join(dir, "drm"))],
+      { env: { PATH: dir + ":" + process.env.PATH } }).status
+  }
+  const off = { status: "connected", enabled: "enabled", dpms: "Off" }
+  const on = { status: "connected", enabled: "enabled", dpms: "On" }
+  try {
+    assert.strictEqual(attempt({ "card1-DP-1": off, "card1-DP-2": off }, 0), 0)
+    assert.strictEqual(attempt({ "card1-DP-1": off, "card1-DP-2": on }, 0), 4)
+    assert.strictEqual(attempt({ "card1-DP-1": off }, 7), 4)
+    // Unplugged, never lit, or without a readable state: not counted.
+    assert.strictEqual(attempt({ "card1-DP-1": off, "card1-DP-2": { status: "disconnected", enabled: "disabled", dpms: "On" },
+      "card1-DP-3": { status: "connected", enabled: "disabled", dpms: "On" }, "card1-DP-4": { status: "connected" } }, 0), 0)
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})

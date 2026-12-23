@@ -173,12 +173,20 @@ Item {
   // the next one waits lockRetrySeconds[lockRetries] (lockRetryTimer).
   property int lockRetries: 0
   readonly property var lockRetrySeconds: [5, 15, 30]
+  // A stage "fired" this absence was started, not confirmed: an unconfirmed
+  // one is tried again by its own retry timer (handleStandbyUnconfirmed,
+  // handleSleepExit), the flag only keeps scheduleAwayStages from starting it.
   property bool standbyFiredThisAway: false
   property bool suspendFiredThisAway: false
   property bool hibernateFiredThisAway: false
   // A stage came due while an own action held activity off; ownActionTimer
   // schedules it again once that check has run (scheduleAwayStage).
   property bool overdueDeferred: false
+  // Seconds before each new try of a standby or screensaver that did not
+  // take, and how many tries were used.
+  readonly property var stageRetrySeconds: [5, 15, 30]
+  property int standbyRetries: 0
+  // The monitors were seen off after the last request (displaysStepDone).
   property bool standbyActive: false
   // DPMS requests run one step at a time (requestDisplays): the state last
   // asked for ("off" or "on"), the step in flight ("cleanup", "off", "on" or
@@ -276,7 +284,7 @@ Item {
   // Nothing is lost by skipping it: the input that wakes the monitors ends
   // the cycle anyway, and the lock stage keeps its own timer. The state is
   // read from sysfs at launch time (the one honest read, see standby below):
-  // standbyActive only remembers this service's last dispatch, and Hyprland
+  // standbyActive only remembers this service's last standby, and Hyprland
   // wakes the monitors on input without telling anyone.
   // A connector without a readable dpms attribute counts as on, and so does
   // a system that exposes no connected connector at all: when the state
@@ -522,6 +530,8 @@ Item {
     root.cycleDoneThisAway = false
     root.lockRetries = 0
     lockRetryTimer.stop()
+    root.standbyRetries = 0
+    standbyRetryTimer.stop()
     root.standbyFiredThisAway = false
     root.suspendFiredThisAway = false
     root.hibernateFiredThisAway = false
@@ -537,6 +547,8 @@ Item {
     root.cycleDoneThisAway = false
     root.lockRetries = 0
     lockRetryTimer.stop()
+    root.standbyRetries = 0
+    standbyRetryTimer.stop()
     root.standbyFiredThisAway = false
     root.suspendFiredThisAway = false
     root.hibernateFiredThisAway = false
@@ -595,6 +607,7 @@ Item {
   function fireAwayStandby() {
     if (!root.away || !root.standbyArmed || root.standbyFiredThisAway) return
     root.standbyFiredThisAway = true
+    root.standbyRetries = 0
     standbyDisplays("standby-timeout")
   }
 
@@ -680,7 +693,7 @@ Item {
   // also why neither call is gated on standbyActive: Hyprland wakes the
   // monitors itself on input, and a service that still believed them off
   // would refuse the next standby. standbyActive only records the last
-  // dispatch, for the status output.
+  // confirmed standby, for the panel and the status output.
   //
   // Monitors also come back on their own on key press or mouse move
   // (misc.key_press_enables_dpms and misc.mouse_move_enables_dpms are on in
@@ -691,6 +704,14 @@ Item {
   // overtaken by that off, leaving the monitors dark with standbyActive false.
   readonly property string dpmsOffCommand: "hyprctl eval 'hl.dispatch(hl.dsp.dpms({action = \"off\"}))'"
   readonly property string dpmsOnCommand: "hyprctl eval 'hl.dispatch(hl.dsp.dpms({action = \"on\"}))'"
+  // True when no monitor in use is on. A connector that was never lit reads
+  // On with `enabled` disabled, and one without a readable state cannot be
+  // checked: neither counts.
+  readonly property string displaysOffCheck: "(for c in /sys/class/drm/card*-*; do [[ -r $c/status && $(<$c/status) == connected && -r $c/enabled && $(<$c/enabled) == enabled && -r $c/dpms && $(<$c/dpms) == On ]] && exit 1; done; exit 0)"
+  // The off step: the dispatch, then up to 2 s for the monitors to read off.
+  // Exit 0 is a confirmed standby, 4 a dispatch refused or without effect.
+  readonly property string standbyOffCommand: root.dpmsOffCommand + " || exit 4; for i in $(seq 8); do "
+    + root.displaysOffCheck + " && exit 0; sleep 0.25; done; exit 4"
 
   // The IPC standby is what a Hyprland keybind would call, and binds fire on
   // the key press: with misc.key_press_enables_dpms on, the release that
@@ -718,8 +739,7 @@ Item {
   readonly property string screensaverStopCommand: "pkill -x ttfx 2>/dev/null || true; timeout 1s pidwait -x ttfx 2>/dev/null || true; pkill -f '[o]rg.omarchy.screensaver' 2>/dev/null || true; timeout 2s pidwait -f '[o]marchy-screensaver$' 2>/dev/null || true"
 
   function standbyDisplays(reason) {
-    root.standbyActive = true
-    root.lastStandbyAt = nowIso()
+    standbyRetryTimer.stop()
     logEvent("standby", "displays off (" + (reason || "requested") + ")")
     markOwnAction()
     var tracked = root.screensaverWindowCount
@@ -732,6 +752,7 @@ Item {
 
   function wakeDisplays(reason) {
     root.standbyActive = false
+    standbyRetryTimer.stop()
     logEvent("standby", "displays on (" + (reason || "requested") + ")")
     requestDisplays("on")
   }
@@ -753,18 +774,47 @@ Item {
   function runDisplaysStep(step) {
     root.displaysStep = step
     var started = step === "on" ? runProcess(standbyOnProcess, "standby-on", root.dpmsOnCommand)
-      : runProcess(standbyOffProcess, "standby-" + step, step === "cleanup" ? root.screensaverStopCommand : root.dpmsOffCommand)
+      : runProcess(standbyOffProcess, "standby-" + step, step === "cleanup" ? root.screensaverStopCommand : root.standbyOffCommand)
     if (!started) root.displaysStep = ""
   }
 
-  // The step's process exited.
-  function displaysStepDone() {
+  // The step's process exited. Only exit 0 of the off step is a standby; a
+  // request that came in meanwhile is applied instead of judging the old one.
+  function displaysStepDone(exitCode) {
     var finished = root.displaysStep
     var queued = root.displaysRequestQueued
     root.displaysStep = ""
     root.displaysRequestQueued = false
+    if (finished === "off" && !queued) {
+      if (exitCode === 0) {
+        root.standbyActive = true
+        root.standbyRetries = 0
+        root.lastStandbyAt = nowIso()
+        logEvent("standby-confirmed")
+      } else {
+        handleStandbyUnconfirmed(exitCode)
+      }
+      return
+    }
     if (finished === "cleanup" && root.displaysWanted === "off") runDisplaysStep("off")
     else if (finished === "cleanup" || queued) runDisplaysStep(root.displaysWanted === "off" ? "cleanup" : "on")
+  }
+
+  // The off was refused, timed out or left a monitor on. The standby stage is
+  // tried again after stageRetrySeconds while the user stays away and the
+  // stage stays on; a standby asked for by hand is not.
+  function handleStandbyUnconfirmed(exitCode) {
+    root.standbyActive = false
+    logEvent("standby-unconfirmed", "exitCode=" + exitCode)
+    if (!root.away || !root.standbyArmed || !root.standbyFiredThisAway) return
+    if (root.standbyRetries >= root.stageRetrySeconds.length) {
+      logEvent("standby-failed", "monitors not off after " + (root.standbyRetries + 1) + " attempts")
+      return
+    }
+    standbyRetryTimer.interval = root.stageRetrySeconds[root.standbyRetries] * 1000
+    root.standbyRetries++
+    logEvent("standby-retry-scheduled", root.standbyRetries + " in " + (standbyRetryTimer.interval / 1000) + " s")
+    standbyRetryTimer.restart()
   }
 
   function handleStandbyIdleChanged() {
@@ -1370,6 +1420,13 @@ Item {
     onTriggered: if (root.away && root.cycleEnabled && root.lockEnabled) root.lockSystem("lock-retry")
   }
 
+  // Interval set by handleStandbyUnconfirmed.
+  Timer {
+    id: standbyRetryTimer
+    repeat: false
+    onTriggered: if (root.away && root.standbyArmed) root.standbyDisplays("standby-retry")
+  }
+
   Timer {
     id: screensaverLaunchGraceTimer
     interval: 3000
@@ -1456,14 +1513,14 @@ Item {
     id: standbyOffProcess
     onExited: function(exitCode, exitStatus) {
       root.processExited("standby-" + root.displaysStep, exitCode, exitStatus)
-      root.displaysStepDone()
+      root.displaysStepDone(exitCode)
     }
   }
   Process {
     id: standbyOnProcess
     onExited: function(exitCode, exitStatus) {
       root.processExited("standby-on", exitCode, exitStatus)
-      root.displaysStepDone()
+      root.displaysStepDone(exitCode)
     }
   }
   Process {
