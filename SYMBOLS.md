@@ -146,7 +146,7 @@ Power saving: a bar icon (highlighted while "stay awake" is on) with a panel
 - component ThenHibernateRow L285: read-only, since the plugin cannot set it, and says how to on hover.
 - component StageGroup L382
 
-## Service.qml (2064 lines)
+## Service.qml (2076 lines)
 Power-saving idle service in five stages, each with its own switch and
 - property shell L59: Injected by omarchy-shell (the service loader).
 - property home L61
@@ -328,45 +328,46 @@ Power-saving idle service in five stages, each with its own switch and
 - function displaysStepDone L993: request that came in meanwhile is applied instead of judging the old one.
 - function handleStandbyUnconfirmed L1016: stage stays on; a standby asked for by hand is not.
 - function handleStandbyIdleChanged L1030
-- property logindCall L1046: at that moment so a system where it has gone since still suspends.
-- property suspendCall L1047
-- function suspendSystem L1052
-- function hibernateSystem L1056
-- function setSuspendThenHibernate L1062: same write.
-- function sleepSystem L1073: The away state goes on until handleSleepExit knows the outcome.
-- function sleptSinceCall L1111: costs a retry.
-- function handleSleepExit L1120: stays away and it stays on.
-- function retrySleep L1153
-- function refreshHibernate L1175: set up or removed while the shell runs.
-- function applyHibernateProbe L1179
-- function handleHibernateIdleChanged L1193
-- function handleSuspendIdleChanged L1202
-- function stageEnabled L1213
-- function stageTimeout L1222
-- function stageJson L1231
-- function statusJson L1235
-- function mutateIdleConfig L1315: not written yet can still be overwritten (docs/decisions.md).
-- function readShellConfigNow L1339: watcher has not delivered yet is in fileEntrySettings.
-- function clearPendingWrites L1345
-- function retryPendingWrite L1357: pendingRetryLimit tries the file wins.
-- function stageStates L1378: Every stage as { key: { enabled, seconds } }, for IdleModel.timeoutBounds.
-- function stageTimeoutBounds L1389: is off has no neighbour limit; it is moved into range when turned on.
-- function setStageTimeout L1394
-- function timeoutWhenEnabled L1404: that keeps it in order with the other stage of its group.
-- function noteMoved L1412: Tells the panel a stage was moved; called only once the write went through.
-- function note L1416
-- function setStageEnabled L1421
-- function setGatedStage L1462: `extra`, when given, changes more keys in the same write.
-- function persistStayAwake L1482
-- function refreshStayAwakeState L1497
-- function applyShellConfigText L1501
-- function refreshScreensaverToggle L1520
-- function applyScreensaverOff L1524
-- function applyStayAwake L1532
-- function handleStockIdle L1559: this one stays paused instead of fighting them for the setting.
-- function setIdleEnabled L1575
-- function armMonitor L1607
-- function syncMonitors L1624
+- property logindManager L1052: (panel, IPC) the prompt is allowed.
+- property logindCall L1053
+- function sleepCall L1055
+- function suspendSystem L1064
+- function hibernateSystem L1068
+- function setSuspendThenHibernate L1074: same write.
+- function sleepSystem L1085: The away state goes on until handleSleepExit knows the outcome.
+- function sleptSinceCall L1123: costs a retry.
+- function handleSleepExit L1132: stays away and it stays on.
+- function retrySleep L1165
+- function refreshHibernate L1187: set up or removed while the shell runs.
+- function applyHibernateProbe L1191
+- function handleHibernateIdleChanged L1205
+- function handleSuspendIdleChanged L1214
+- function stageEnabled L1225
+- function stageTimeout L1234
+- function stageJson L1243
+- function statusJson L1247
+- function mutateIdleConfig L1327: not written yet can still be overwritten (docs/decisions.md).
+- function readShellConfigNow L1351: watcher has not delivered yet is in fileEntrySettings.
+- function clearPendingWrites L1357
+- function retryPendingWrite L1369: pendingRetryLimit tries the file wins.
+- function stageStates L1390: Every stage as { key: { enabled, seconds } }, for IdleModel.timeoutBounds.
+- function stageTimeoutBounds L1401: is off has no neighbour limit; it is moved into range when turned on.
+- function setStageTimeout L1406
+- function timeoutWhenEnabled L1416: that keeps it in order with the other stage of its group.
+- function noteMoved L1424: Tells the panel a stage was moved; called only once the write went through.
+- function note L1428
+- function setStageEnabled L1433
+- function setGatedStage L1474: `extra`, when given, changes more keys in the same write.
+- function persistStayAwake L1494
+- function refreshStayAwakeState L1509
+- function applyShellConfigText L1513
+- function refreshScreensaverToggle L1532
+- function applyScreensaverOff L1536
+- function applyStayAwake L1544
+- function handleStockIdle L1571: this one stays paused instead of fighting them for the setting.
+- function setIdleEnabled L1587
+- function armMonitor L1619
+- function syncMonitors L1636
 
 ## tests/idle-model.test.js (259 lines)
 Stage order within a group: `node --test tests/`.
@@ -380,12 +381,12 @@ Runs Service.qml's own properties, functions, timers and change handlers in
 - function serviceQml L46
 - function runService L143
 
-## tests/service.test.js (1277 lines)
+## tests/service.test.js (1314 lines)
 Service.qml run headless (tests/service-harness.js). Skipped without quickshell.
 - function run L8
 - function lockAttempt L435: before the lock was confirmed, and a refusal or timeout was never retried.
 - function standbyAttempt L513: stage marked done before its helper confirmed it.
 - function sleepAttempt L623: an hour back, as the wall clock does over a suspend.
-- function screensaverAttempt L759
-- function launchHelpers L846: has the fakes first, and the native install folder is a temp one.
-- function probeMode L945: The probe is Service.qml's own check run as a real process; HOME is the temp folder.
+- function screensaverAttempt L796
+- function launchHelpers L883: has the fakes first, and the native install folder is a temp one.
+- function probeMode L982: The probe is Service.qml's own check run as a real process; HOME is the temp folder.

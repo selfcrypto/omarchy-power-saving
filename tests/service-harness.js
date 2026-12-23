@@ -50,7 +50,7 @@ function serviceQml(body, options) {
   const functions = (source.match(/^  function [\s\S]*?^  }/gm) || []).join("\n")
   const timers = (source.match(/^  Timer \{[\s\S]*?^  }/gm) || []).join("\n")
   // With their continuation lines (indented deeper).
-  const commands = (source.match(/^  readonly property (?:string (?:displaysOnCheck|dpmsOffCommand|dpmsOnCommand|displaysOffCheck|standbyOffCommand|screensaverStopCommand|nativeScreensaverStopCommand|nativeInstalledCheck|terminalScreensaver\w*Command|nativeLayersCheck|nativeLockedCheck|nativeLaunchWait|nativeScreensaver(?:Force)?Command|lockedCheck|lockCommand|logindCall|suspendCall)|int screensaver(?:Skipped|Mode)ExitCode):.*(?:\n    .*)*$/gm) || []).join("\n")
+  const commands = (source.match(/^  readonly property (?:string (?:displaysOnCheck|dpmsOffCommand|dpmsOnCommand|displaysOffCheck|standbyOffCommand|screensaverStopCommand|nativeScreensaverStopCommand|nativeInstalledCheck|terminalScreensaver\w*Command|nativeLayersCheck|nativeLockedCheck|nativeLaunchWait|nativeScreensaver(?:Force)?Command|lockedCheck|lockCommand|logindManager|logindCall)|int screensaver(?:Skipped|Mode)ExitCode):.*(?:\n    .*)*$/gm) || []).join("\n")
   const processes = [...source.matchAll(/^  Process \{\n    id: (\w+)/gm)].map(m => m[1])
   const fileViews = [...source.matchAll(/^  FileView \{\n    id: (\w+)/gm)].map(m => m[1])
   const handlers = block(source, "  onCycleEnabledChanged:", "  Timer {\n    id: orderNoteTimer")

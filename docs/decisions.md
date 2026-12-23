@@ -206,3 +206,10 @@ Stay Awake does not close the screensaver in either mode ("Cancelling the idle c
 **Own action.** The sleep helper is now in `ownActionRunning`, because the lock screen it brings up reads as input and would end the away state before the refusal. After a real sleep input counts as the user even while the helper runs.
 **Not covered.** A sleep logind accepts and the kernel or a driver then aborts counts as done.
 **Alternative rejected.** Never retrying after 124: a hung call without a sleep would again last the whole absence. `/sys/power/suspend_stats`: not known to count hibernation. The sleep retry delays of the other stages: what blocks a sleep lasts minutes, and each try lights the monitors. Confirming the screensaver from its windows alone in QML: the native one of Omarchy 4.6 has none.
+
+## 2026-12-23 · An idle suspend or hibernate never allows a password prompt
+**Decision.** A sleep call made by an idle stage or its retry runs `busctl --allow-interactive-authorization=no call … Suspend b false` (`sleepCall(label, automatic)`). The panel and IPC calls keep `b true` and busctl's default, so a person asking for it can still authorize it.
+**Why.** With a block inhibitor held, logind checks polkit's `suspend-ignore-inhibit`, which needs an admin password. A prompt with nobody at the keyboard waits on a locked screen, and with the retries up to four times per absence. Refused at once, the call exits 1 and `handleSleepExit` tries again after 1, 5 and 15 min, by when the program may have let go.
+**Both switches are needed.** logind's `bus_verify_polkit_async_full` (systemd 262, `src/shared/bus-polkit.c`) allows the prompt when either the argument or the message header does, and busctl sets the header by default. `b false` alone changes nothing.
+**Not run.** No sleep call was made. Read in the systemd source; the option was only tried on `CanSuspend`.
+**Alternative rejected.** `SuspendWithFlags`: same check, and newer than the plain call. Asking `CanSuspend` first: one more call with a gap before the real one.

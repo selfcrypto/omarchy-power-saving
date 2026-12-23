@@ -174,6 +174,9 @@ Suspend:
   black screen.
 - Goes through logind and needs no privileges.
 - Idle inhibitors are respected.
+- When another program blocks sleep (`systemd-inhibit --list` shows it), a suspend
+  that comes due while you are away is refused and never asks for a password.
+  Suspend now, from the panel or IPC, may ask for one. Hibernate does the same.
 - When logind refuses, the monitors turn off again (if standby is on and due)
   and suspend is tried again after 1, 5 and 15 minutes while you are still
   away. After a real suspend it is not tried again. Hibernate does the same.

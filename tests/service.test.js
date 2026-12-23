@@ -756,6 +756,43 @@ test("a suspend asked for by hand is not tried again when refused", { skip }, ()
   assert.deepStrictEqual(r, { retry: false, callAt: 0 })
 })
 
+// Nobody is at the keyboard when an idle stage fires: a sleep lock held by
+// another program must be a refusal, not a password prompt.
+test("an idle suspend or hibernate never allows a password prompt, one asked for by hand does", { skip }, () => {
+  const r = run(`
+    canHibernate = true
+    function called(process) {
+      var command = process.command[process.command.length - 1]
+      process.running = false
+      return command
+    }
+    var idle = [], byHand = []
+    var entries = [{ suspendEnabled: true }, { suspendEnabled: true, suspendThenHibernate: true }, { hibernateEnabled: true }]
+    for (var i = 0; i < entries.length; i++) {
+      config(Object.assign({ suspend: 1800, hibernate: 1800, lockEnabled: false }, entries[i]))
+      var process = i === 2 ? hibernateProcess : suspendProcess
+      noteIdle(1800)
+      if (i === 2) fireAwayHibernate(); else fireAwaySuspend()
+      idle.push(called(process))
+      handleSleepExit(i === 2 ? "hibernate" : "suspend", 1)
+      ownActionTimer.stop()
+      retrySleep()
+      idle.push(called(process))
+      endAway("test")
+      if (i === 2) hibernateSystem("panel"); else suspendSystem("panel")
+      byHand.push(called(process))
+    }
+    result("idle", idle)
+    result("byHand", byHand)
+    done()
+  `)
+  const sleepCalls = command => command.match(/busctl [^;]*? (?:Suspend|SuspendThenHibernate|Hibernate) b \w+/g)
+  assert.strictEqual(r.idle.length, 6)
+  assert.deepStrictEqual(r.idle.map(c => sleepCalls(c).length), [1, 1, 2, 2, 1, 1])
+  for (const call of r.idle.flatMap(sleepCalls)) assert.match(call, /^busctl --allow-interactive-authorization=no call .* b false$/)
+  for (const call of r.byHand.flatMap(sleepCalls)) assert.match(call, /^busctl call .* b true$/)
+})
+
 function screensaverAttempt(code) {
   return `
     function endLaunch(code) { screensaverProcess.running = false; handleScreensaverLaunchExit(code) }

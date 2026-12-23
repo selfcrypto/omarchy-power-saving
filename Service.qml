@@ -796,14 +796,14 @@ Item {
     if (!root.away || !root.suspendArmed || root.suspendFiredThisAway) return
     root.suspendFiredThisAway = true
     root.sleepRetries = 0
-    suspendSystem("suspend-timeout")
+    suspendSystem("suspend-timeout", true)
   }
 
   function fireAwayHibernate() {
     if (!root.away || !root.hibernateArmed || root.hibernateFiredThisAway) return
     root.hibernateFiredThisAway = true
     root.sleepRetries = 0
-    hibernateSystem("hibernate-timeout")
+    hibernateSystem("hibernate-timeout", true)
   }
 
   // Native: the kill stock Omarchy 4.6 uses (pkill on the binary's path),
@@ -1043,18 +1043,30 @@ Item {
   // Hibernate is the same path with logind's Hibernate call. With
   // suspendThenHibernate on, suspend calls SuspendThenHibernate, asked again
   // at that moment so a system where it has gone since still suspends.
-  readonly property string logindCall: "busctl call org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager"
-  readonly property string suspendCall: root.suspendThenHibernate
-    ? "if [ \"$(" + root.logindCall + " CanSuspendThenHibernate)\" = 's \"yes\"' ]; then "
-      + root.logindCall + " SuspendThenHibernate b true; else " + root.logindCall + " Suspend b true; fi"
-    : root.logindCall + " Suspend b true"
+  // A call from an idle stage (sleepCall's `automatic`) never asks for a
+  // password: nobody is there, and polkit would put up a prompt when another
+  // program holds a sleep lock. It takes both `b false` and busctl's own
+  // option, whose default allows prompts whatever the argument says. logind
+  // then refuses, and handleSleepExit tries again later. Asked for by hand
+  // (panel, IPC) the prompt is allowed.
+  readonly property string logindManager: "call org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager"
+  readonly property string logindCall: "busctl " + root.logindManager
 
-  function suspendSystem(reason) {
-    sleepSystem("suspend", root.suspendCall, suspendProcess, reason)
+  function sleepCall(label, automatic) {
+    var manager = automatic ? "busctl --allow-interactive-authorization=no " + root.logindManager : root.logindCall
+    var argument = automatic ? " b false" : " b true"
+    if (label === "hibernate") return manager + " Hibernate" + argument
+    if (!root.suspendThenHibernate) return manager + " Suspend" + argument
+    return "if [ \"$(" + root.logindCall + " CanSuspendThenHibernate)\" = 's \"yes\"' ]; then "
+      + manager + " SuspendThenHibernate" + argument + "; else " + manager + " Suspend" + argument + "; fi"
   }
 
-  function hibernateSystem(reason) {
-    sleepSystem("hibernate", root.logindCall + " Hibernate b true", hibernateProcess, reason)
+  function suspendSystem(reason, automatic) {
+    sleepSystem("suspend", root.sleepCall("suspend", automatic === true), suspendProcess, reason)
+  }
+
+  function hibernateSystem(reason, automatic) {
+    sleepSystem("hibernate", root.sleepCall("hibernate", automatic === true), hibernateProcess, reason)
   }
 
   // It modifies suspend, so switching it on switches suspend on too, in the
@@ -1166,8 +1178,8 @@ Item {
       sleepRetryTimer.restart()
       return
     }
-    if (root.sleepRetryStage === "suspend") suspendSystem("suspend-retry")
-    else hibernateSystem("hibernate-retry")
+    if (root.sleepRetryStage === "suspend") suspendSystem("suspend-retry", true)
+    else hibernateSystem("hibernate-retry", true)
   }
 
   // Asked at start and each time the panel opens, since hibernation can be
