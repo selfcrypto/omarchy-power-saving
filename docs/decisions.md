@@ -226,3 +226,14 @@ Stay Awake does not close the screensaver in either mode ("Cancelling the idle c
 **Checked against 4.6.2.** The stock idle service, `omarchy-system-lock` and `omarchy-launch-screensaver` are byte for byte those of v4.6.0-rc3. The binary is omarchy-screensaver 1.3.1 (source read): exit 0 when dismissed, on TERM, and when it declines (locked, or any process with its layer namespace on the command line, which is why no helper contains that name); 1 with the toggle off or on an error.
 **Not covered.** Headless and with fake launchers only, no live run yet (`docs/status.md`).
 **Alternative rejected.** Layer events in QML instead of polling: they carry only the namespace, one per monitor, and the poll ends within a second of a normal start. A long limit instead of none: it would still kill a screensaver left up overnight.
+
+## 2026-12-23 · A retry belongs to its attempt
+**Decision.** Extends "Every stage is done only when its helper confirms it". A stage that starts during an absence records its attempt (`beginAttempt`: the absence and both clocks). A failed helper schedules a retry, and a due retry runs, only while that attempt is open (`attemptOpen`): same absence, no real sleep since. `cancelRetries` stops the timers and forgets the attempts, and every transition calls it:
+- `userReturned`, stay awake and the cycle going off, through `cancelIdleCycle` and `endAway`
+- a new absence, through `enterAway`
+- a suspend or hibernate call, for all stages. A refused one starts the lock again from `handleSleepExit`, and the exit of a lock helper from before the call then counts again
+- a stage switched off. Its fired flag is cleared too, so on again in the same absence it starts over. The lock, whose cycle runs once per absence, is taken up by its retry timer unless it was confirmed (`lockConfirmedThisAway`)
+**Also.** Lock and standby retries due during an own action wait for its activity check, as the sleep retry did (`retryHeldOff`). A sleep call belongs to the absence it was made in (`sleepCallAway`): when it ends in a later one it neither locks nor ends that one. After a real sleep its helper no longer hides input (`sleepHelperOutlived`). A suspend or hibernate due while a sleep call runs is scheduled again after it.
+**Why.** Codex review of 1.6.3 (Medium): `sleepSystem` did not stop `lockRetryTimer` and a lock helper from before the call could arm it again, so a resume could be followed by another lock. Four separate lists of timers to stop had made the omission easy.
+**Real sleep.** `sleepClock` runs from the service's start, so any attempt can be checked, also for a sleep by the lid or the menu. A wall clock moved forward by more than 1 s drops the retry pending at that moment, the lock's included.
+**Alternative rejected.** Only stopping `lockRetryTimer` in `sleepSystem`: leaves the helper in flight and the other stages. An attempt number per stage: says nothing about a sleep the service did not ask for.
