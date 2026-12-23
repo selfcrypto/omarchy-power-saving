@@ -31,7 +31,7 @@ Panel {
   // `number` is the key that toggles the stage; it runs across both groups.
   // `nowKey` runs it at once, as a click on the row's name does.
   readonly property var displayStages: [
-    { key: "screensaver", glyph: "󱄄", number: 1, nowKey: "r", hint: "Terminal screensaver; also `omarchy toggle screensaver`" },
+    { key: "screensaver", glyph: "󱄄", number: 1, nowKey: "r", hint: "Omarchy's screensaver; also `omarchy toggle screensaver`" },
     { key: "standby", glyph: "󰶐", number: 2, nowKey: "o", hint: "Monitors off (DPMS); a key or the mouse brings them back" }
   ]
   readonly property var systemStages: [

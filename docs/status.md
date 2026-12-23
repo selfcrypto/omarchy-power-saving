@@ -10,42 +10,44 @@ Budget 15 KB.
 | Released | 1.6.0 (`8be2ffe`), verified on the marketplace (#12622, approved 2026-10-26) |
 | In review | 1.6.2 (tag `v1.6.2`), `[Verify]` #15657 retargeted on 2026-12-04 after the reviewer's finding on 1.6.1 (a second settings change undid the first). Push nothing until it is approved |
 | `main` on GitHub | 1.6.2, tag `v1.6.2` |
-| Branch `fix/fresh-entry-and-lock-confirm` | 1.6.3, local, not merged or pushed: the two Medium findings of the marketplace review of 1.6.2 (writes over a CLI change, lock marked done before it is confirmed) and the same defect in standby, suspend, hibernate and screensaver. Node tests only (76) |
+| Branch `fix/fresh-entry-and-lock-confirm` | 1.6.3, local, not merged or pushed: the two Medium findings of the marketplace review of 1.6.2 (writes over a CLI change, lock marked done before it is confirmed) and the same defect in standby, suspend, hibernate and screensaver. Includes the native screensaver of Omarchy 4.6 and idle sleep calls that never ask for a password. Node tests only (98) |
 | Installed copy | 1.6.0 plus the 1.6.1 working files (`AccentSwitch.qml`, `Panel.qml`) copied in; `omarchy plugin update` after approval |
-| Branch `feat/native-screensaver-46` | Local, not released, needs a live run on 4.6.0. Native screensaver support beside the 4.5 path (decision "Native screensaver of Omarchy 4.6 beside the terminal one"); 57 headless tests, 4.5 behaviour unchanged. Live check on a 4.6.0 machine below |
-| Not checked live | 1.6.2 ran only in the headless service tests (44) and the review reproductions. The screen was locked during the release, so the shell was not restarted. Live check steps: two quick IPC timeout writes on stages that are off, both must reach `shell.json` |
+| Branch `feat/native-screensaver-46` | Superseded: both commits are in the 1.6.3 branch, changed there. Can be deleted |
+| Not checked live | 1.6.2 ran only in the headless service tests (44) and the review reproductions. The screen was locked during the release, so the shell was not restarted. Live check steps: two quick IPC timeout writes on stages that are off, both must reach `~/.config/omarchy/shell.json` |
 
-## Live check of `feat/native-screensaver-46` on Omarchy 4.6.0
+## Live check of 1.6.3 on Omarchy 4.6 (this desktop has 4.6.2)
 
-Install the branch in the plugin clone, `omarchy restart shell` with no screensaver up, then:
-1. `omarchy-shell idle status | jq .screensaverMode` is `"native"`; `test -x /usr/lib/omarchy-screensaver/omarchy-screensaver`.
-2. Screensaver 1 min, lock 3 min, Stay Awake off. Leave it: the screensaver comes up, `processes.screensaver` true, `ownActionRecent` false after 2 s.
-3. One mouse move dismisses it: the log shows `user-returned: screensaver-dismissed` or `activity`, `away` false, no lock 3 min later.
-4. Leave it again and stay away: the lock comes at 3 min and the screensaver is gone (`pgrep -f '[/]usr/lib/omarchy-screensaver/omarchy-screensaver'` empty), `away` still true.
-5. Standby 2 min with the screensaver up: the screensaver closes, then the monitors go dark and stay dark; the cursor shows after the wake.
-6. Screensaver up, `omarchy-shell idle disable` (Stay Awake): it stays up; a media key closes it with the pkill (`screensaver-stop: activity (native)`).
-7. `omarchy-shell idle screensaver`, wait 60 s: the launcher is not killed (`process-timeout` absent from the log).
-8. On 4.5.0 the same build shows `"terminal"` and behaves as 1.6.2.
+None done yet, all with Kike at the desk. Copy the branch into the plugin clone, `omarchy restart shell` with no
+screensaver up (`docs/runbooks/testing.md`). Stay Awake off, screensaver 60 s, lock 180 s, standby and
+suspend off, old values noted first. No open terminal, editor or agent may have the screensaver's layer
+namespace on its command line: the binary then declines to start (`screensaver-unconfirmed` in the log).
+1. `omarchy-shell idle status | jq .screensaverMode` is `"native"`.
+2. Leave it 100 s: the screensaver comes up and stays past 30 s of its own time. No `process-timeout`,
+   `screensaver-unconfirmed` or `screensaver-retry-scheduled` in the log.
+3. Mouse move: it closes, `user-returned` in the log, `"away": false`, and it does not come back within a minute.
+4. Leave it again: the lock comes at 180 s, `lock-confirmed`, no screensaver after the unlock, cursor visible.
+5. Standby on at 120 s: the screensaver closes, `standby-confirmed`, the monitors stay dark, cursor visible after the wake.
+6. Screensaver up, then `omarchy-shell idle disable` over SSH: it stays up. A volume key closes it (`screensaver-stop: activity (native)`).
+7. `omarchy-shell idle screensaver`, 60 s without touching anything: still up.
+8. Suspend on, with `systemd-inhibit --what=sleep --mode=block sleep 600` running: no password prompt, `suspend-refused`,
+   `suspend-retry-scheduled: 1 in 60 s`. End the inhibitor and the machine must really suspend within the minute,
+   then `suspend-confirmed` and no retry after the resume.
+
+On an Omarchy before 4.6 the same build shows `"terminal"` and behaves as 1.6.2. No such machine is left here.
 
 ## Pending
 
 1. No real hibernate or suspend-then-hibernate tested yet: it writes RAM to the swapfile on the NVMe,
    only with Kike's go-ahead after closing what is open. A short delay needs a root drop-in
    (`HibernateDelaySec=`). The logind command branch was checked dry.
-2. Check what logind does when another program holds a sleep lock: the suspend call is
-   interactive and polkit allows ignoring a lock with an admin password, so it may prompt
-   instead of being refused, once per try (up to four in an absence). The README claim was removed until this is tested (needs a real
-   suspend; mind the short-suspend NVMe issue).
+2. While another program holds a sleep lock, logind answers `inhibited` instead of `yes` to `CanHibernate`, and
+   `applyHibernateProbe` takes it for "cannot": a shell started or a panel opened then has no Hibernate stage
+   until the panel is opened again without the lock. `CanSuspendThenHibernate` gives the same answer.
 3. `IdleModel.timespanSeconds` does not know `month`, `y` or `infinity`; such a `HibernateDelaySec`
    shows as the 2 h default.
-4. Live check of the 1.6.3 confirmations, none done yet. Log lines to look for, with Kike's go-ahead:
-   - Standby: `standby-confirmed` after the monitors go dark, no `standby-unconfirmed`
-   - Suspend: `suspend-confirmed`, and no `suspend-retry-scheduled` after the resume
-   - Suspend with a block inhibitor held: `suspend-refused`, monitors dark again, `suspend-retry-scheduled: 1 in 60 s`
-   - Screensaver: no `screensaver-unconfirmed` on a normal start
-5. Omarchy 4.6 without `feat/native-screensaver-46`: the native launcher runs until dismissed, so the
-   30 s helper limit kills it (as in 1.6.2) and 1.6.3 starts it again, up to three times. That branch
-   lifts the limit and touches the same functions.
+4. On Omarchy 4.6 the stock idle service also owns `org.freedesktop.ScreenSaver`, through which
+   browsers and players hold off idle. With this plugin in its place nobody owns it. Wayland idle
+   inhibitors still work.
 
 ## Standing facts
 
@@ -54,6 +56,10 @@ Install the branch in the plugin clone, `omarchy restart shell` with no screensa
 - Only the keyboard wakes the PC from suspend (kernel USB wakeup, udev rule), not the plugin.
 
 ## Done
+
+- **2026-12-23.** 1.6.3, same branch: native screensaver of Omarchy 4.6 (decisions "Native screensaver of Omarchy 4.6
+  beside the terminal one" and "The native screensaver launch is confirmed on screen"), and an idle suspend or
+  hibernate never allows a password prompt (`sleepCall`). 98 node tests pass.
 
 - **2026-12-23.** 1.6.3, same branch: standby, suspend, hibernate and screensaver count as done only when
   confirmed (decision "Every stage is done only when its helper confirms it"). Standby reads the monitors

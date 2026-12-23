@@ -213,3 +213,16 @@ Stay Awake does not close the screensaver in either mode ("Cancelling the idle c
 **Both switches are needed.** logind's `bus_verify_polkit_async_full` (systemd 262, `src/shared/bus-polkit.c`) allows the prompt when either the argument or the message header does, and busctl sets the header by default. `b false` alone changes nothing.
 **Not run.** No sleep call was made. Read in the systemd source; the option was only tried on `CanSuspend`.
 **Alternative rejected.** `SuspendWithFlags`: same check, and newer than the plain call. Asking `CanSuspend` first: one more call with a gap before the real one.
+
+## 2026-12-23 · The native screensaver launch is confirmed on screen
+**Decision.** Joins "Native screensaver of Omarchy 4.6 beside the terminal one" with "Every stage is done only when its helper confirms it".
+- Native helper (`nativeScreensaverCommand`, `nativeLaunchWait`): starts the launcher, reads `hyprctl layers` every 0.25 s until the layer is there, then only waits for the launcher. No time limit applies to a screensaver on screen
+- Nothing on screen after 15 s: the launcher is ended and the helper exits 4. While hyprctl does not answer, nothing is ended
+- Launcher exit other than 0, or 0 with nothing shown, no lock and no other screensaver up: exit 4. The cycle tries again after 5, 15 and 30 s
+- Exit with the user active is a dismissal whatever the code, and exit 0 with the user idle changes nothing. Neither is tried again, and `retryScreensaver` does nothing while one is up
+- Exit 5 is a helper of the wrong kind (screensaver package installed or removed under a running shell): nothing was launched, and `relaunchInOtherMode` launches in the other mode without using up a retry
+- Input also stops a screensaver the cycle found already up (`screensaverStartedThisCycle`), as stock's `userReturned` does
+**Why.** The 30 s limit of 1.6.2 killed the native screensaver, and the retries of 1.6.3 would have started it again three times. Without any limit a launcher hung before drawing (its `walker -q` call has no timeout) would have stayed "up" and blocked every later launch.
+**Checked against 4.6.2.** The stock idle service, `omarchy-system-lock` and `omarchy-launch-screensaver` are byte for byte those of v4.6.0-rc3. The binary is omarchy-screensaver 1.3.1 (source read): exit 0 when dismissed, on TERM, and when it declines (locked, or any process with its layer namespace on the command line, which is why no helper contains that name); 1 with the toggle off or on an error.
+**Not covered.** Headless and with fake launchers only, no live run yet (`docs/status.md`).
+**Alternative rejected.** Layer events in QML instead of polling: they carry only the namespace, one per monitor, and the poll ends within a second of a normal start. A long limit instead of none: it would still kill a screensaver left up overnight.

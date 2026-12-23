@@ -4,7 +4,7 @@ Idle power saving for [Omarchy](https://omarchy.org) in five stages:
 
 | Group | Stage | What it does |
 |---|---|---|
-| Display | Screensaver | Starts the Omarchy terminal screensaver |
+| Display | Screensaver | Starts the Omarchy screensaver |
 | Display | Standby | Turns the monitors off (DPMS) |
 | System | Lock | Locks the session |
 | System | Suspend | Suspends the machine |
@@ -136,8 +136,8 @@ Running a stage by hand works even when its switch is off.
 
 Screensaver:
 
-- A mouse move or a key press ends it. The stock screensaver only reacts to
-  keys. Movement in the first 1.5 seconds after it appears is
+- A mouse move or a key press ends it. Before Omarchy 4.6 the stock
+  screensaver only reacts to keys, and movement in the first 1.5 seconds is
   ignored, so a hand still on the mouse does not end it at once. After that
   any movement ends it immediately, including movement that never stopped.
 - Ending the screensaver counts as activity, so a pending lock is cancelled
@@ -337,10 +337,14 @@ Stage names for `stage` and `timeout` are `screensaver`, `standby`, `lock`,
   locks, turns the monitors off or asks for a suspend or hibernation, and for
   1.5 seconds after, is taken to be that action and is ignored. After a resume
   it is you.
-- Every command the service runs has a time limit: 30 seconds for the
+- Every command the service runs has a time limit: 30 seconds for the terminal
   screensaver launch, 20 for the lock, 10 for each monitor step, 120 for
   suspend and hibernate. A command still running then is killed with
   everything it started, so a hung one cannot keep your input ignored.
+- Omarchy 4.6 has a native screensaver whose launcher runs until it is
+  dismissed. The service finds it by its file, puts no time limit on it and
+  confirms it in `hyprctl layers`. Only a launcher with nothing on screen after
+  15 seconds is ended. Older versions open terminal windows, as before.
 - Your return is detected by its own idle monitor with a 0.1 second timeout
   that ignores idle inhibitors. It is armed while you are away and while a
   screensaver is up. This is also what ends the screensaver on a mouse move.
