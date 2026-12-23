@@ -161,6 +161,8 @@ Item {
   property bool pendingStayAwakePersist: false
   property bool screensaverOff: false
   property bool screensaverToggleLoaded: false
+  // The value to write once screensaverToggleWriter ends, null for none.
+  property var pendingScreensaverOff: null
   property bool idledThisCycle: false
   // Started, not confirmed: a launch that did not take is tried again by
   // screensaverRetryTimer (handleScreensaverLaunchExit).
@@ -1195,6 +1197,7 @@ Item {
   // It modifies suspend, so switching it on switches suspend on too, in the
   // same write.
   function setSuspendThenHibernate(value) {
+    readSettingsNow()
     var enabled = !!value
     if (enabled && !stageEnabled("suspend"))
       return setGatedStage("suspend", true, function(idle) { idle.suspendThenHibernate = true })
@@ -1452,9 +1455,11 @@ Item {
   // Writes go through the shell's own shell.json writer, as the inline
   // settings of this plugin's bar entry: the one config a scoped plugin may
   // write, and the same thing `omarchy bar set` edits. The host takes only a
-  // whole entry and replaces it, so each write is built right before the call
-  // from shell.json read at that moment (readShellConfigNow) with this
-  // service's pending keys on top, and only the keys the action sets change.
+  // whole entry and replaces it, so each write is built from shell.json read
+  // in the same turn (readSettingsNow) with this service's pending keys on
+  // top, and only the keys the action sets change. The public action reads,
+  // before anything it decides (bounds, early returns, notes), and this
+  // function does not read again: what was checked is what is written.
   // A change made elsewhere is kept once it is on disk; the host writes the
   // file asynchronously, so one it accepted a few milliseconds earlier and has
   // not written yet can still be overwritten (docs/decisions.md).
@@ -1463,7 +1468,6 @@ Item {
       logEvent("config-write-skipped", label + " (no shell)")
       return false
     }
-    readShellConfigNow()
     var current = root.entrySettings
     var next = IdleModel.stageSettingsFor(current, root.stageConfig)
     mutate(next)
@@ -1486,6 +1490,25 @@ Item {
     if (typeof shellConfigFile.waitForJob !== "function") return
     shellConfigFile.reload()
     shellConfigFile.waitForJob()
+  }
+
+  // First line of every public settings action: the settings as they are on
+  // disk now, the watchers may not have delivered the last change yet.
+  function readSettingsNow() {
+    readShellConfigNow()
+    // Under its own writer the file still has the old value.
+    if (!screensaverToggleWriter.running) applyScreensaverOff(flagOnDisk(screensaverToggleFile), "toggle-file")
+  }
+
+  function readStayAwakeNow() {
+    if (!stayAwakeStateWriter.running) applyStayAwake(flagOnDisk(stayAwakeStateFile), false, "state-file")
+  }
+
+  // Omarchy's toggles are empty files: there is on.
+  function flagOnDisk(view) {
+    view.reload()
+    view.waitForJob()
+    return view.loaded
   }
 
   function clearPendingWrites() {
@@ -1540,6 +1563,7 @@ Item {
   function setStageTimeout(name, seconds) {
     if (!IdleModel.isStage(name)) return false
     var n = Math.floor(Number(seconds))
+    readSettingsNow()
     var bounds = stageTimeoutBounds(name)
     if (!isFinite(n) || n < bounds.min || (bounds.max >= 0 && n > bounds.max)) return false
     return mutateIdleConfig(name + "=" + n, function(idle) { idle[name] = n })
@@ -1566,6 +1590,7 @@ Item {
 
   function setStageEnabled(name, value) {
     var enabled = !!value
+    readSettingsNow()
     if (name === "screensaver") {
       if (root.screensaverToggleLoaded && root.screensaverEnabled === enabled) return true
       // The switch is a toggle file, the timeout is config: two writes.
@@ -1580,8 +1605,7 @@ Item {
       root.screensaverOff = !enabled
       root.screensaverToggleLoaded = true
       logEvent("stage", "screensaver " + (enabled ? "on" : "off"))
-      screensaverToggleWriter.command = ["omarchy-toggle", "screensaver-off", enabled ? "off" : "on"]
-      screensaverToggleWriter.running = true
+      writeScreensaverToggle(!enabled)
       return true
     }
     if (name === "standby") {
@@ -1601,10 +1625,28 @@ Item {
     return false
   }
 
-  // Standby, lock, suspend and hibernate: switch and timeout in one config write,
-  // so the monitors re-arm once.
-  // Turning suspend or hibernate on turns the other off in the same write.
+  // A second change while the first is being written waits for it.
+  function writeScreensaverToggle(off) {
+    if (screensaverToggleWriter.running) {
+      root.pendingScreensaverOff = off
+      return
+    }
+    screensaverToggleWriter.command = ["omarchy-toggle", "screensaver-off", off ? "on" : "off"]
+    screensaverToggleWriter.running = true
+  }
+
+  function screensaverToggleWritten() {
+    var pending = root.pendingScreensaverOff
+    root.pendingScreensaverOff = null
+    if (pending === null) refreshScreensaverToggle()
+    else writeScreensaverToggle(pending)
+  }
+
+  // Standby, lock, suspend and hibernate in one config write, so the monitors
+  // re-arm once. Off changes the switch alone. On also changes the time when
+  // the group order moves it, and turns suspend or hibernate off for the other.
   // `extra`, when given, changes more keys in the same write.
+  // The caller has read the settings (readSettingsNow).
   function setGatedStage(name, enabled, extra) {
     // Read before the write: once written, the pending entry already has the new time.
     var before = stageTimeout(name)
@@ -1613,8 +1655,8 @@ Item {
     var otherWasOn = other !== "" && stageEnabled(other)
     var written = mutateIdleConfig(name + " " + (enabled ? "on" : "off"), function(idle) {
       idle[name + "Enabled"] = enabled
-      idle[name] = seconds
-      if (other !== "") idle[other + "Enabled"] = false
+      if (seconds !== before) idle[name] = seconds
+      if (other !== "" && root[other + "Enabled"]) idle[other + "Enabled"] = false
       if (extra) extra(idle)
     })
     if (!written) return false
@@ -2099,7 +2141,19 @@ Item {
 
   Process {
     id: screensaverToggleWriter
-    onExited: function() { root.refreshScreensaverToggle() }
+    onExited: function() { root.screensaverToggleWritten() }
+  }
+
+  // The two flag files themselves, read only by flagOnDisk.
+  FileView {
+    id: screensaverToggleFile
+    path: root.togglesDir + "/screensaver-off"
+    printErrors: false
+  }
+  FileView {
+    id: stayAwakeStateFile
+    path: root.stayAwakeStatePath
+    printErrors: false
   }
 
   // Same watch the host keeps on its config: reload on every outside write
@@ -2154,6 +2208,7 @@ Item {
     }
 
     function toggle(): string {
+      root.readStayAwakeNow()
       return root.setIdleEnabled(!root.idleEnabled)
     }
 
@@ -2164,6 +2219,7 @@ Item {
       if (act !== "on" && act !== "off" && act !== "toggle" && act !== "status") return "unknown action: " + act
       // A written change answers with the state asked for, as the pending entry already does.
       if (act !== "status") {
+        root.readSettingsNow()
         var want = act === "toggle" ? !root.stageEnabled(name) : act === "on"
         if (root.setStageEnabled(name, want)) return want ? "on" : "off"
       }
@@ -2194,6 +2250,7 @@ Item {
     function suspendThenHibernate(action: string): string {
       var act = String(action || "status")
       if (act !== "on" && act !== "off" && act !== "toggle" && act !== "status") return "unknown action: " + act
+      if (act !== "status") root.readSettingsNow()
       var state = root.suspendThenHibernate
       if (act !== "status") {
         var want = act === "toggle" ? !state : act === "on"

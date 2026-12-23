@@ -13,6 +13,10 @@
 //   hostEntry                  the last entry the fake host was given
 //   disk                       this plugin's entry as a file view reload reads it
 //                              (next tick, or at once when the service waits for the load)
+//   screensaverToggleFile.exists, stayAwakeStateFile.exists
+//                              whether the flag file is there when the service reads
+//                              it (as the service has it until a test sets it)
+//   ipc                        the functions of the IPC target
 //   after(ms, fn)              runs fn later
 //   sleepAnHour()              what a real sleep does to the clocks: the wall
 //                              clock the service reads moves on, sleepClock does not
@@ -56,6 +60,8 @@ function serviceQml(body, options) {
   const processes = [...source.matchAll(/^  Process \{\n    id: (\w+)/gm)].map(m => m[1])
   const fileViews = [...source.matchAll(/^  FileView \{\n    id: (\w+)/gm)].map(m => m[1])
   const handlers = block(source, "  onCycleEnabledChanged:", "  Timer {\n    id: orderNoteTimer")
+  const flagFiles = { screensaverToggleFile: "screensaverOff", stayAwakeStateFile: "stayAwake" }
+  const ipc = block(source, "  IpcHandler {", "\n  }\n").replace(/IpcHandler \{\n    target: "idle"/, "QtObject {\n    id: ipc") + "\n  }"
   const realFileViews = options.realConfig ? ["shellConfigFile"] : []
   const real = realFileViews.map(id => {
     const m = source.match(new RegExp("^  FileView \\{\\n    id: " + id + "\\n[\\s\\S]*?^  }", "m"))
@@ -64,7 +70,8 @@ function serviceQml(body, options) {
   })
   const stubs = processes.map(id => `  QtObject { id: ${id}; property bool running: false; property var command: [] }`)
     .concat(real)
-    .concat(fileViews.filter(id => realFileViews.indexOf(id) < 0).map(id => `  QtObject { id: ${id}; property int reloads: 0; function reload() { reloads++; root.stubReload("${id}") } function waitForJob() { root.stubWait("${id}"); return true } }`))
+    .concat(Object.keys(flagFiles).map(id => `  QtObject { id: ${id}; property var exists: null; readonly property bool loaded: exists === null ? root.${flagFiles[id]} : exists; function reload() {} function waitForJob() { return true } }`))
+    .concat(fileViews.filter(id => realFileViews.indexOf(id) < 0 && !flagFiles[id]).map(id => `  QtObject { id: ${id}; property int reloads: 0; function reload() { reloads++; root.stubReload("${id}") } function waitForJob() { root.stubWait("${id}"); return true } }`))
     .join("\n")
   // With their continuation lines (indented deeper).
   const ownActions = (source.match(/^  readonly property (?:bool (?:ownAction\w+|sleepRunning)|real watchIdleSeconds):.*(?:\n    .*)*$/gm) || []).join("\n")
@@ -142,7 +149,7 @@ function serviceQml(body, options) {
   Timer { interval: ${options.timeoutMs || 8000}; running: true; onTriggered: if (!root.finished) { console.log("FAIL timeout"); Qt.exit(2) } }
 `
   return "import QtQuick\nimport Quickshell\nimport Quickshell.Io\nimport \"IdleModel.js\" as IdleModel\nItem {\n  id: root\n"
-    + [props, functions, timers, commands, stubs, handlers].join("\n").replaceAll("Date.now()", "root.wallNow()") + "\n" + scaffold + "\n}\n"
+    + [props, functions, timers, commands, stubs, handlers, ipc].join("\n").replaceAll("Date.now()", "root.wallNow()") + "\n" + scaffold + "\n}\n"
 }
 
 function runService(body, options) {

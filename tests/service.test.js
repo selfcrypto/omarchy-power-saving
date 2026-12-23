@@ -1603,3 +1603,147 @@ test("a screensaver by hand found of the other kind is not launched over a lock 
     assert.deepStrictEqual(r, { relaunched: false }, action)
   }
 })
+
+// Findings 1 to 3 of the second Codex review of 1.6.3.
+
+test("changing a switch preserves its timeout freshly written by the CLI", { skip }, () => {
+  const r = run(`
+    config({ lock: 300, lockEnabled: true })
+    disk = { lock: 1200, lockEnabled: true }
+    result("accepted", setStageEnabled("lock", false))
+    result("written", hostEntry)
+    done()
+  `)
+  assert.strictEqual(r.accepted, true)
+  assert.strictEqual(r.written.lockEnabled, false)
+  assert.strictEqual(r.written.lock, 1200)
+})
+
+test("a timeout edit checks the newly read neighbour's bound", { skip }, () => {
+  const r = run(`
+    config({ lock: 300, lockEnabled: true, suspend: 1800, suspendEnabled: true })
+    disk = { lock: 300, lockEnabled: true, suspend: 600, suspendEnabled: true }
+    result("accepted", setStageTimeout("lock", 900))
+    result("written", hostEntry)
+    result("answer", ipc.timeout("lock", "900"))
+    done()
+  `)
+  assert.strictEqual(r.accepted, false)
+  assert.deepStrictEqual(r.written, {})
+  assert.strictEqual(r.answer, "invalid timeout (10 s to 600 s)")
+})
+
+// Every settings action, called while the service still holds `cached` and
+// the file already has other values for every key. It may change `changes`
+// and nothing else of the file.
+const cached = { screensaver: 100, standby: 200, standbyEnabled: false, lock: 300, lockEnabled: false,
+  suspend: 400, suspendEnabled: false, hibernate: 500, hibernateEnabled: false, suspendThenHibernate: false }
+const allOn = { screensaver: 1010, standby: 1020, standbyEnabled: true, lock: 1030, lockEnabled: true,
+  suspend: 1040, suspendEnabled: true, hibernate: 1050, hibernateEnabled: false, suspendThenHibernate: true }
+const allOff = Object.assign({}, allOn, { standbyEnabled: false, lockEnabled: false, suspendEnabled: false, suspendThenHibernate: false })
+const hibernating = Object.assign({}, allOff, { lockEnabled: true, hibernateEnabled: true })
+const settingsActions = [
+  ["screensaver time", `setStageTimeout("screensaver", 1015)`, allOn, { screensaver: 1015 }],
+  ["standby time", `setStageTimeout("standby", 1025)`, allOn, { standby: 1025 }],
+  ["lock time", `setStageTimeout("lock", 1035)`, allOn, { lock: 1035 }],
+  ["suspend time", `setStageTimeout("suspend", 1045)`, allOn, { suspend: 1045 }],
+  ["hibernate time", `setStageTimeout("hibernate", 1055)`, allOn, { hibernate: 1055 }],
+  ["standby off", `setStageEnabled("standby", false)`, allOn, { standbyEnabled: false }],
+  ["lock off", `setStageEnabled("lock", false)`, allOn, { lockEnabled: false }],
+  // "Hibernate after" belongs to suspend and goes off with it.
+  ["suspend off", `setStageEnabled("suspend", false)`, allOn, { suspendEnabled: false, suspendThenHibernate: false }],
+  ["hibernate off", `setStageEnabled("hibernate", false)`, hibernating, { hibernateEnabled: false }],
+  ["standby on", `setStageEnabled("standby", true)`, allOff, { standbyEnabled: true }],
+  ["lock on", `setStageEnabled("lock", true)`, allOff, { lockEnabled: true }],
+  ["suspend on", `setStageEnabled("suspend", true)`, allOff, { suspendEnabled: true }],
+  ["hibernate on", `setStageEnabled("hibernate", true)`, allOff, { hibernateEnabled: true }],
+  ["suspend on over hibernate", `setStageEnabled("suspend", true)`, hibernating, { suspendEnabled: true, hibernateEnabled: false }],
+  ["hibernate on over suspend", `setStageEnabled("hibernate", true)`, Object.assign({}, allOn, { suspendThenHibernate: false }),
+    { hibernateEnabled: true, suspendEnabled: false }],
+  ["standby on, moved by the screensaver on disk", `setStageEnabled("standby", true)`, Object.assign({}, allOff, { screensaver: 1200 }),
+    { standbyEnabled: true, standby: 1200 }],
+  ["lock on, moved by suspend on disk", `setStageEnabled("lock", true)`, Object.assign({}, allOff, { suspendEnabled: true, suspend: 700 }),
+    { lockEnabled: true, lock: 700 }],
+  ["screensaver on, moved by standby on disk", `screensaverOff = true; setStageEnabled("screensaver", true)`,
+    Object.assign({}, allOn, { standby: 800 }), { screensaver: 800 }],
+  ["then hibernate on", `setSuspendThenHibernate(true)`, Object.assign({}, allOn, { suspendThenHibernate: false }), { suspendThenHibernate: true }],
+  ["then hibernate on with suspend off", `setSuspendThenHibernate(true)`, allOff, { suspendEnabled: true, suspendThenHibernate: true }],
+  ["then hibernate off", `setSuspendThenHibernate(false)`, allOn, { suspendThenHibernate: false }],
+  ["IPC stage toggle", `ipc.stage("lock", "toggle")`, allOn, { lockEnabled: false }],
+  ["IPC time", `ipc.timeout("lock", "1035")`, allOn, { lock: 1035 }],
+  ["IPC then hibernate toggle", `ipc.suspendThenHibernate("toggle")`, allOn, { suspendThenHibernate: false }]
+]
+for (const [name, action, disk, changes] of settingsActions)
+  test("settings action over a change on disk: " + name, { skip }, () => {
+    const r = run(`
+      canHibernate = true
+      config(${JSON.stringify(cached)})
+      disk = ${JSON.stringify(disk)}
+      ${action}
+      result("written", hostEntry)
+      done()
+    `)
+    assert.deepStrictEqual(r.written, Object.assign({}, disk, changes))
+  })
+
+test("a key missing from the file is not written by a switch", { skip }, () => {
+  const r = run(`
+    config({ note: "mine" })
+    setStageEnabled("standby", true)
+    result("written", hostEntry)
+    done()
+  `)
+  assert.deepStrictEqual(r.written, { note: "mine", standbyEnabled: true })
+})
+
+test("a switch already set on disk is left alone, one only set in memory is written", { skip }, () => {
+  const r = run(`
+    config({ lock: 300, lockEnabled: true, standbyEnabled: false })
+    disk = { lock: 300, lockEnabled: false, standbyEnabled: true }
+    result("standby", setStageEnabled("standby", true))
+    result("untouched", hostEntry)
+    config({ lock: 300, lockEnabled: true, standbyEnabled: false })
+    result("lock", setStageEnabled("lock", true))
+    result("written", hostEntry)
+    done()
+  `)
+  assert.deepStrictEqual(r, { standby: true, untouched: {}, lock: true, written: { lock: 300, lockEnabled: true, standbyEnabled: true } })
+})
+
+test("the screensaver switch and Stay Awake start from their files, not from the last probe", { skip }, () => {
+  const r = run(`
+    config({ screensaver: 100 })
+    screensaverToggleFile.exists = true
+    result("answer", ipc.stage("screensaver", "on"))
+    result("command", screensaverToggleWriter.command)
+    screensaverToggleWriter.running = false
+    screensaverToggleWritten()
+    result("toggled", ipc.stage("screensaver", "toggle"))
+    stayAwakeStateFile.exists = true
+    result("idle", ipc.toggle())
+    result("stayAwake", stayAwake)
+    done()
+  `)
+  assert.deepStrictEqual(r, { answer: "on", command: ["omarchy-toggle", "screensaver-off", "off"], toggled: "on", idle: "enabled", stayAwake: false })
+})
+
+test("a second screensaver switch while the first is being written is written after it", { skip }, () => {
+  const r = run(`
+    config({ screensaver: 100 })
+    setStageEnabled("screensaver", false)
+    result("first", screensaverToggleWriter.command)
+    setStageEnabled("screensaver", true)
+    result("inFlight", screensaverToggleWriter.command)
+    screensaverToggleWriter.running = false
+    screensaverToggleWritten()
+    result("second", screensaverToggleWriter.command)
+    result("running", screensaverToggleWriter.running)
+    result("on", screensaverEnabled)
+    screensaverToggleWriter.running = false
+    screensaverToggleWritten()
+    result("ended", !screensaverToggleWriter.running)
+    done()
+  `)
+  const off = ["omarchy-toggle", "screensaver-off", "on"], on = ["omarchy-toggle", "screensaver-off", "off"]
+  assert.deepStrictEqual(r, { first: off, inFlight: off, second: on, running: true, on: true, ended: true })
+})
