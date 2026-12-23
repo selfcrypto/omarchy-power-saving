@@ -529,6 +529,7 @@ for (const code of [4, 124]) test("an unconfirmed standby (exit " + code + ") is
     result("active", standbyActive)
     result("lastStandbyAt", lastStandbyAt)
     result("retryInterval", standbyRetryTimer.running ? standbyRetryTimer.interval : 0)
+    ownActionTimer.stop()
     standbyRetryTimer.interval = 50
     standbyRetryTimer.restart()
     after(300, function() {
@@ -1311,4 +1312,184 @@ test("native: a screensaver started by hand is adopted by the cycle, not launche
     done()
   `)
   assert.deepStrictEqual(r, { starts: 0, force: true, away: false, retry: false })
+})
+
+// Retry lifecycle: every stage, with its retry timer pending or its helper in
+// flight, against every transition that ends the attempt ("screensaver" is the
+// terminal one, "native" that of Omarchy 4.6). Afterwards nothing
+// of it may be pending, and the helper's late failure may schedule nothing.
+const lifecycle = `
+  function endProcess(process, code, handler) { process.running = false; handler(code) }
+  var stages = {
+    screensaver: { timer: screensaverRetryTimer, start: function() {},
+      fail: function() { endProcess(screensaverProcess, 4, handleScreensaverLaunchExit) } },
+    lock: { timer: lockRetryTimer, start: function() { lockSystem("lock-timeout") },
+      fail: function() { endProcess(lockProcess, 4, handleLockExit) } },
+    standby: { timer: standbyRetryTimer,
+      start: function() { fireAwayStandby(); endProcess(standbyOffProcess, 0, displaysStepDone) },
+      fail: function() { endProcess(standbyOffProcess, 4, displaysStepDone) } },
+    suspend: { timer: sleepRetryTimer, start: function() { fireAwaySuspend() },
+      fail: function() { endProcess(suspendProcess, 1, function(code) { handleSleepExit("suspend", code) }) } },
+    hibernate: { timer: sleepRetryTimer, start: function() { fireAwayHibernate() },
+      fail: function() { endProcess(hibernateProcess, 1, function(code) { handleSleepExit("hibernate", code) }) } }
+  }
+  function settings(changes) {
+    return Object.assign({ screensaver: 100, lock: 200, lockEnabled: true, standby: 300, standbyEnabled: true,
+      suspend: 400, hibernate: 400 }, changes)
+  }
+  stages.native = stages.screensaver
+  function goAway(stage, seconds) {
+    canHibernate = true
+    if (stage === "native") applyScreensaverMode(true)
+    var sleepStage = stage === "hibernate" ? { hibernateEnabled: true } : { suspendEnabled: true }
+    config(settings(sleepStage))
+    noteIdle(seconds)
+    cycleMonitor.isIdle = true
+    startIdleCycle()
+  }
+`
+
+const transitions = {
+  "the user's return": `userReturned("activity")`,
+  "a suspend call": `suspendSystem("ipc", true)`,
+  "a hibernate call": `hibernateSystem("ipc", true)`,
+  "a new absence": `endAway("test"); idledThisCycle = false; noteIdle(100)`,
+  "the cycle switched off": `applyScreensaverOff(true, "test"); config(settings({ lockEnabled: false, suspendEnabled: true }))`,
+  "stay awake": `applyStayAwake(true, false, "test")`
+}
+
+for (const stage of ["screensaver", "native", "lock", "standby", "suspend", "hibernate"])
+  for (const state of ["retry pending", "helper in flight"])
+    for (const [name, transition] of Object.entries(transitions)) {
+      // The service refuses a second sleep call while one runs.
+      if (state === "helper in flight" && /^(suspend|hibernate)$/.test(stage) && /call$/.test(name)) continue
+      test("retry matrix: " + stage + ", " + state + ", then " + name, { skip }, () => {
+        const pending = state === "retry pending"
+        const r = run(lifecycle + `
+          var stage = "${stage}"
+          goAway(stage, 400)
+          stages[stage].start()
+          ${pending ? "stages[stage].fail()" : ""}
+          result("before", stages[stage].timer.running)
+          ${transition}
+          result("after", stages[stage].timer.running)
+          ${pending ? "" : "stages[stage].fail()"}
+          result("afterExit", stages[stage].timer.running)
+          done()
+        `)
+        assert.deepStrictEqual(r, { before: pending, after: false, afterExit: false })
+      })
+    }
+
+for (const stage of ["screensaver", "native", "lock", "standby"])
+  for (const state of ["retry pending", "helper in flight"])
+    test("retry matrix: " + stage + ", " + state + ", then a sleep by the menu or the lid", { skip }, () => {
+      const r = run(lifecycle + `
+        var stage = "${stage}"
+        goAway(stage, 400)
+        stages[stage].start()
+        ${state === "retry pending" ? "stages[stage].fail(); sleepAnHour()" : "sleepAnHour(); stages[stage].fail()"}
+        var process = { screensaver: screensaverProcess, native: screensaverProcess, lock: lockProcess, standby: standbyOffProcess }[stage]
+        ownActionTimer.stop()
+        screensaverTimer.stop(); lockTimer.stop(); standbyAwayTimer.stop(); suspendAwayTimer.stop()
+        if (stages[stage].timer.running) { stages[stage].timer.interval = 50; stages[stage].timer.restart() }
+        after(300, function() {
+          result("retried", process.running)
+          result("pending", stages[stage].timer.running)
+          done()
+        })
+      `)
+      assert.deepStrictEqual(r, { retried: false, pending: false })
+    })
+
+// The finding of the 1.6.3 review, through the resume.
+for (const stage of ["suspend", "hibernate"]) test("no lock retry runs beside a " + stage + " call or after its resume", { skip }, () => {
+  const r = run(lifecycle + `
+    goAway("${stage}", 400)
+    lockSystem("lock-timeout")
+    stages.lock.fail()
+    lockRetryTimer.interval = 50
+    lockRetryTimer.restart()
+    stages.${stage}.start()
+    result("sleeping", ${stage}Process.running)
+    after(300, function() {
+      result("beside", lockProcess.running)
+      sleepAnHour()
+      after(300, function() {
+        result("afterResume", lockProcess.running)
+        ${stage}Process.running = false
+        handleSleepExit("${stage}", 0)
+        result("away", away)
+        result("retry", lockRetryTimer.running || lockProcess.running)
+        done()
+      })
+    })
+  `)
+  assert.deepStrictEqual(r, { sleeping: true, beside: false, afterResume: false, away: false, retry: false })
+})
+
+test("a refused suspend counts the exit of a lock helper from before the call", { skip }, () => {
+  const r = run(lifecycle + `
+    goAway("suspend", 400)
+    lockSystem("lock-timeout")
+    fireAwaySuspend()
+    stages.suspend.fail()
+    result("lockRunning", lockProcess.running)
+    stages.lock.fail()
+    result("retry", lockRetryTimer.running)
+    done()
+  `)
+  assert.deepStrictEqual(r, { lockRunning: true, retry: true })
+})
+
+// Input during an own action is ignored until its grace ends, so the user may
+// already be back when the retry comes due.
+for (const stage of ["lock", "standby"]) test("a " + stage + " retry due during an own action waits for its activity check", { skip }, () => {
+  const r = run(lifecycle + `
+    goAway("suspend", 400)
+    screensaverTimer.stop(); lockTimer.stop(); standbyAwayTimer.stop(); suspendAwayTimer.stop()
+    watchMonitor.isIdle = false
+    stages.${stage}.start()
+    stages.${stage}.fail()
+    screensaverProcess.running = false
+    var process = ${stage === "lock" ? "lockProcess" : "standbyOffProcess"}
+    markOwnAction()
+    stages.${stage}.timer.interval = 50
+    stages.${stage}.timer.restart()
+    after(300, function() {
+      result("held", !process.running && stages.${stage}.timer.running)
+      after(2200, function() {
+        result("away", away)
+        result("retried", process.running)
+        done()
+      })
+    })
+  `)
+  assert.deepStrictEqual(r, { held: true, away: false, retried: false })
+})
+
+test("a standby asked for over IPC just before a suspend does not darken the resume", { skip }, () => {
+  const r = run(`
+    config({ lockEnabled: false })
+    ipcStandbyTimer.restart()
+    suspendSystem("ipc")
+    result("standby", ipcStandbyTimer.running)
+    done()
+  `)
+  assert.deepStrictEqual(r, { standby: false })
+})
+
+test("a screensaver by hand found of the other kind is not launched over a lock or a suspend", { skip }, () => {
+  for (const action of [`lockSystem("panel")`, `suspendSystem("panel")`]) {
+    const r = run(`
+      applyScreensaverMode(false)
+      startScreensaver("panel")
+      ${action}
+      screensaverProcess.running = false
+      handleScreensaverLaunchExit(5)
+      result("relaunched", screensaverProcess.running)
+      done()
+    `)
+    assert.deepStrictEqual(r, { relaunched: false }, action)
+  }
 })

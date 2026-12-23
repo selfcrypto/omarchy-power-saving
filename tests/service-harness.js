@@ -14,6 +14,8 @@
 //   disk                       this plugin's entry as a file view reload reads it
 //                              (next tick, or at once when the service waits for the load)
 //   after(ms, fn)              runs fn later
+//   sleepAnHour()              what a real sleep does to the clocks: the wall
+//                              clock the service reads moves on, sleepClock does not
 //   done()                     ends the run; every body must call it
 //
 // `runService(body, options)` options:
@@ -92,6 +94,9 @@ function serviceQml(body, options) {
     diskLoadQueued = false
     config(disk)
   }
+  property double wallShift: 0
+  function wallNow() { return Date.now() + wallShift }
+  function sleepAnHour() { wallShift += 3600000 }
   property bool finished: false
   Component { id: laterComponent; Timer { repeat: false } }
   function check(condition, message) {
@@ -137,7 +142,7 @@ function serviceQml(body, options) {
   Timer { interval: ${options.timeoutMs || 8000}; running: true; onTriggered: if (!root.finished) { console.log("FAIL timeout"); Qt.exit(2) } }
 `
   return "import QtQuick\nimport Quickshell\nimport Quickshell.Io\nimport \"IdleModel.js\" as IdleModel\nItem {\n  id: root\n"
-    + [props, functions, timers, commands, stubs, handlers, scaffold].join("\n") + "\n}\n"
+    + [props, functions, timers, commands, stubs, handlers].join("\n").replaceAll("Date.now()", "root.wallNow()") + "\n" + scaffold + "\n}\n"
 }
 
 function runService(body, options) {

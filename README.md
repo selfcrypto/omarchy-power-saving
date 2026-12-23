@@ -166,6 +166,8 @@ Lock:
   (`omarchy-shell lock isLocked`, asked for up to 5 seconds). A lock that is
   refused or not confirmed is tried again after 5, 15 and 30 seconds while
   you are still away. After that you get a notification.
+- A suspend or hibernate ends those tries, since it locks the session itself.
+  If it is refused, the lock is confirmed again.
 
 Suspend:
 

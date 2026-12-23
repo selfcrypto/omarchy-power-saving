@@ -176,6 +176,14 @@ Item {
   // the next one waits lockRetrySeconds[lockRetries] (lockRetryTimer).
   property int lockRetries: 0
   readonly property var lockRetrySeconds: [5, 15, 30]
+  // The attempt a stage has open, by stage ("screensaver", "lock", "standby"):
+  // the absence it belongs to and both clocks at its start (beginAttempt). A
+  // helper's exit and a retry timer count only while it is there and valid
+  // (attemptOpen); cancelRetries takes it away.
+  // "sleep" stands for suspend and hibernate and keeps its own state in
+  // sleepCallAt and sleepRetryStage, so only its timer goes through here.
+  readonly property var retryStages: ["screensaver", "lock", "standby", "sleep"]
+  property var attempts: ({})
   // A stage "fired" this absence was started, not confirmed: an unconfirmed
   // one is tried again by its own retry timer (handleStandbyUnconfirmed,
   // handleSleepExit), the flag only keeps scheduleAwayStages from starting it.
@@ -189,8 +197,9 @@ Item {
   property int sleepRetries: 0
   property string sleepRetryStage: ""
   // When the last sleep helper started (epoch ms, 0 when none matters any
-  // more), and sleepClock running since then (sleptSinceCall).
+  // more), sleepClock at that moment (sleptSinceCall).
   property double sleepCallAt: 0
+  property double sleepCallElapsed: 0
   // A stage came due while an own action held activity off; ownActionTimer
   // schedules it again once that check has run (scheduleAwayStage).
   property bool overdueDeferred: false
@@ -326,6 +335,66 @@ Item {
     else logEvent("process-exit", label + " exitCode=" + exitCode + " status=" + exitStatus)
   }
 
+  // ------------------------------------------------------ attempts/retries
+
+  // Every stage retries an attempt that did not take from its own timer. The
+  // rules are the same for all: a retry belongs to the absence of its attempt,
+  // never follows a sleep, and waits while an own action hides input.
+
+  function beginAttempt(stage) {
+    root.attempts[stage] = { away: root.awaySince, at: Date.now(), elapsed: sleepClock.elapsedMs() }
+  }
+
+  // Whether a failed helper or a due retry of `stage` still matters.
+  function attemptOpen(stage) {
+    var attempt = root.attempts[stage]
+    if (!attempt || !root.away || attempt.away !== root.awaySince) return false
+    if (!sleptSince(attempt.at, attempt.elapsed)) return true
+    // By the menu or the lid: the session was locked and the user is likely back.
+    logEvent(stage + "-retry-dropped", "slept since the attempt")
+    cancelRetries([stage])
+    return false
+  }
+
+  // Every transition that ends retries goes through here (a stage that starts
+  // only stops its own timer). An attempt whose helper still runs is forgotten
+  // too, so its exit schedules nothing.
+  function cancelRetries(stages) {
+    for (var i = 0; i < stages.length; i++) {
+      retryTimer(stages[i]).stop()
+      delete root.attempts[stages[i]]
+    }
+    // A launch by hand still in flight is not made again in the other mode.
+    if (stages.indexOf("screensaver") >= 0) root.screensaverByHand = false
+  }
+
+  function retryTimer(stage) {
+    if (stage === "screensaver") return screensaverRetryTimer
+    if (stage === "lock") return lockRetryTimer
+    if (stage === "standby") return standbyRetryTimer
+    return sleepRetryTimer
+  }
+
+  // Input during an own action is only looked at after its grace, so until
+  // then the user may be back: the retry waits 2 s more.
+  function retryHeldOff(stage) {
+    if (!root.ownActionRecent) return false
+    retryTimer(stage).interval = 2000
+    retryTimer(stage).restart()
+    return true
+  }
+
+  function retryLock() {
+    if (!root.cycleEnabled || !root.lockEnabled || !attemptOpen("lock") || retryHeldOff("lock")) return
+    lockSystem("lock-retry")
+  }
+
+  function retryStandby() {
+    if (!root.standbyArmed || !attemptOpen("standby") || retryHeldOff("standby")) return
+    beginAttempt("standby")
+    standbyDisplays("standby-retry")
+  }
+
   // ------------------------------------------------------ screensaver/lock
 
   // Never onto dark monitors. A DisplayPort monitor in DPMS off can drop its
@@ -381,6 +450,7 @@ Item {
 
   function launchScreensaver() {
     screensaverRetryTimer.stop()
+    beginAttempt("screensaver")
     if (!screensaverProcess.running) root.screensaverStopExpected = false
     root.screensaverStartedThisCycle = true
     screensaverLaunchGraceTimer.restart()
@@ -424,7 +494,10 @@ Item {
       return
     }
     logEvent("screensaver-unconfirmed", "exitCode=" + exitCode)
-    if (!root.cycleEnabled || !root.screensaverEnabled) return
+    if (!root.cycleEnabled || !root.screensaverEnabled || !attemptOpen("screensaver")) {
+      root.screensaverStartedThisCycle = false
+      return
+    }
     if (root.screensaverRetries >= root.stageRetrySeconds.length) {
       logEvent("screensaver-failed", "not started after " + (root.screensaverRetries + 1) + " attempts")
       root.screensaverStartedThisCycle = false
@@ -474,7 +547,7 @@ Item {
   // Not over a screensaver that is up, nor on a user who is active: the
   // cycle monitor, unlike the watch monitor, stays active after any input.
   function retryScreensaver() {
-    if (!root.cycleEnabled || !root.screensaverEnabled || !root.idledThisCycle) return
+    if (!root.cycleEnabled || !root.screensaverEnabled || !root.idledThisCycle || !attemptOpen("screensaver")) return
     if (root.screensaverWindowCount > 0 || root.nativeScreensaverUp) return
     if (!root.cycleIdle) {
       logEvent("screensaver-retry-skip", "activity since the launch")
@@ -485,12 +558,14 @@ Item {
 
   // Ends the screensaver/lock cycle without treating it as activity: no
   // omarchy-system-wake, and a screensaver window closing afterwards is
-  // ignored because idledThisCycle is already false.
+  // ignored because idledThisCycle is already false. Retries of an earlier
+  // lock end with it: lockSystem opens a new attempt after this, and a sleep
+  // locks by itself.
   function endIdleCycle() {
     // Lock and sleep run omarchy-system-lock, which stops the native screensaver.
     if (root.nativeScreensaverUp) root.screensaverStopExpected = true
+    cancelRetries(["screensaver", "lock"])
     screensaverTimer.stop()
-    screensaverRetryTimer.stop()
     lockTimer.stop()
     screensaverLaunchGraceTimer.stop()
     root.idledThisCycle = false
@@ -512,6 +587,7 @@ Item {
     logEvent("lock-system", reason || "requested")
     endIdleCycle()
     root.cycleDoneThisAway = root.away
+    if (root.away) beginAttempt("lock")
     markOwnAction()
     runProcess(lockProcess, "lock", reason === "lock-retry"
       ? root.lockedCheck + " && exit 0; " + root.lockCommand : root.lockCommand)
@@ -519,22 +595,28 @@ Item {
 
   // The lock helper exited. Only exit 0 is a confirmed lock. A refusal, an
   // unconfirmed lock or a timeout during an absence is tried again after
-  // lockRetrySeconds, while the user stays away and the lock stage stays on;
-  // after the last try the user gets a notification on their return.
+  // lockRetrySeconds, while the user stays away and the lock stage stays on.
+  // One from before a sleep call or from an earlier absence is not
+  // (attemptOpen). After the last try the user gets a notification.
   function handleLockExit(exitCode) {
     if (exitCode === 0) {
       logEvent("lock-confirmed")
       root.lockRetries = 0
+      cancelRetries(["lock"])
       return
     }
     logEvent("lock-unconfirmed", "exitCode=" + exitCode)
-    if (!root.away || !root.cycleEnabled || !root.lockEnabled) return
+    if (!root.cycleEnabled || !root.lockEnabled || !attemptOpen("lock")) return
     if (root.lockRetries >= root.lockRetrySeconds.length) {
       logEvent("lock-failed", "not locked after " + (root.lockRetries + 1) + " attempts")
       runProcess(notifyProcess, "notify",
         "omarchy-notification-send -g 󰒲 'Power Saving could not lock the screen' 'The lock screen did not confirm the lock while you were away'")
       return
     }
+    scheduleLockRetry()
+  }
+
+  function scheduleLockRetry() {
     lockRetryTimer.interval = root.lockRetrySeconds[root.lockRetries] * 1000
     root.lockRetries++
     logEvent("lock-retry-scheduled", root.lockRetries + " in " + (lockRetryTimer.interval / 1000) + " s")
@@ -575,8 +657,8 @@ Item {
 
   function cancelIdleCycle(reason) {
     logEvent("idle-cycle-cancel", reason || "requested")
+    cancelRetries(["screensaver", "lock"])
     screensaverTimer.stop()
-    screensaverRetryTimer.stop()
     lockTimer.stop()
     screensaverLaunchGraceTimer.stop()
 
@@ -699,18 +781,21 @@ Item {
       root.watchIdleSeconds, "watch")
   }
 
-  function enterAway(since) {
-    root.awaySince = since
-    root.cycleDoneThisAway = false
+  // Nothing of one absence reaches the next.
+  function resetStageAttempts() {
+    cancelRetries(root.retryStages)
     root.lockRetries = 0
-    lockRetryTimer.stop()
     root.standbyRetries = 0
-    standbyRetryTimer.stop()
     root.sleepRetries = 0
-    sleepRetryTimer.stop()
     root.standbyFiredThisAway = false
     root.suspendFiredThisAway = false
     root.hibernateFiredThisAway = false
+  }
+
+  function enterAway(since) {
+    root.awaySince = since
+    root.cycleDoneThisAway = false
+    resetStageAttempts()
     logEvent("away", "idle since " + new Date(since).toISOString())
     syncWatchMonitor()
     refreshScreensaverMode()
@@ -723,15 +808,7 @@ Item {
     root.awaySince = 0
     root.sleepCallAt = 0
     root.cycleDoneThisAway = false
-    root.lockRetries = 0
-    lockRetryTimer.stop()
-    root.standbyRetries = 0
-    standbyRetryTimer.stop()
-    root.sleepRetries = 0
-    sleepRetryTimer.stop()
-    root.standbyFiredThisAway = false
-    root.suspendFiredThisAway = false
-    root.hibernateFiredThisAway = false
+    resetStageAttempts()
     root.overdueDeferred = false
     standbyAwayTimer.stop()
     suspendAwayTimer.stop()
@@ -784,11 +861,12 @@ Item {
     scheduleAwayStages()
   }
 
+  // None fires under a sleep call: handleSleepExit schedules them again.
   function fireAwayStandby() {
-    // Not under a sleep call: a refused one schedules the stages again.
     if (!root.away || !root.standbyArmed || root.standbyFiredThisAway || root.sleepRunning) return
     root.standbyFiredThisAway = true
     root.standbyRetries = 0
+    beginAttempt("standby")
     standbyDisplays("standby-timeout")
   }
 
@@ -943,6 +1021,7 @@ Item {
 
   function standbyDisplays(reason) {
     standbyRetryTimer.stop()
+    cancelRetries(["screensaver"])
     logEvent("standby", "displays off (" + (reason || "requested") + ")")
     markOwnAction()
     var tracked = root.screensaverWindowCount
@@ -952,7 +1031,6 @@ Item {
       screensaverProcess.running = false
     }
     screensaverLaunchGraceTimer.stop()
-    screensaverRetryTimer.stop()
     root.screensaverStartedThisCycle = false
     resetScreensaverWindows()
     logEvent("screensaver-stop", "standby (windows=" + tracked + ")")
@@ -961,7 +1039,7 @@ Item {
 
   function wakeDisplays(reason) {
     root.standbyActive = false
-    standbyRetryTimer.stop()
+    cancelRetries(["standby"])
     logEvent("standby", "displays on (" + (reason || "requested") + ")")
     requestDisplays("on")
   }
@@ -1016,7 +1094,7 @@ Item {
   function handleStandbyUnconfirmed(exitCode) {
     root.standbyActive = false
     logEvent("standby-unconfirmed", "exitCode=" + exitCode)
-    if (!root.away || !root.standbyArmed || !root.standbyFiredThisAway) return
+    if (!root.standbyArmed || !attemptOpen("standby")) return
     if (root.standbyRetries >= root.stageRetrySeconds.length) {
       logEvent("standby-failed", "monitors not off after " + (root.standbyRetries + 1) + " attempts")
       return
@@ -1102,9 +1180,12 @@ Item {
     // held ("Operation denied due to active block inhibitor"), and the exit
     // code tells handleSleepExit.
     endIdleCycle()
+    // Nothing from before the call may lock, darken or suspend after the
+    // resume. After a refusal handleSleepExit starts the lock again.
+    cancelRetries(root.retryStages)
+    ipcStandbyTimer.stop()
     // The session is being locked: no new cycle on top.
     root.cycleDoneThisAway = root.away
-    sleepRetryTimer.stop()
     standbyAwayTimer.stop()
     suspendAwayTimer.stop()
     hibernateAwayTimer.stop()
@@ -1112,16 +1193,21 @@ Item {
     root.standbyFiredThisAway = false
     markOwnAction()
     root.sleepCallAt = Date.now()
-    sleepClock.restart()
+    root.sleepCallElapsed = sleepClock.elapsedMs()
     runProcess(process, label, "omarchy-system-lock; " + call)
   }
 
-  // Whether the machine slept since the last sleep call. sleepClock is
-  // monotonic and stands still during a suspend or hibernation, the wall clock
-  // does not. A wall clock moved forward reads as a sleep too, which only
-  // costs a retry.
+  // Whether the machine slept since `at` (epoch ms), when sleepClock read
+  // `elapsed`. sleepClock runs from the service's start and is never restarted.
+  // It is monotonic and stands still during a suspend or hibernation, the wall
+  // clock does not. A wall clock moved forward reads as a sleep too, which
+  // only costs a retry.
+  function sleptSince(at, elapsed) {
+    return Date.now() - at - (sleepClock.elapsedMs() - elapsed) > 1000
+  }
+
   function sleptSinceCall() {
-    return root.sleepCallAt > 0 && Date.now() - root.sleepCallAt - sleepClock.elapsedMs() > 1000
+    return root.sleepCallAt > 0 && sleptSince(root.sleepCallAt, root.sleepCallElapsed)
   }
 
   // The sleep helper exited. Exit 0 is logind accepting the call. After a real
@@ -1144,7 +1230,8 @@ Item {
       return
     }
     // The helper ran the lock unconfirmed, perhaps in place of the lock stage.
-    if (root.cycleEnabled && root.lockEnabled && !lockProcess.running && !lockRetryTimer.running) lockSystem("lock-retry")
+    // A lock helper from before the call may still run: its exit counts again.
+    if (root.cycleEnabled && root.lockEnabled) lockSystem("lock-retry")
     scheduleAwayStages()
     var retry = root[label + "Armed"] && root[label + "FiredThisAway"]
     if (retry && root.sleepRetries >= root.sleepRetrySeconds.length) {
@@ -1172,12 +1259,7 @@ Item {
       endAway("slept")
       return
     }
-    // Input during an own action is only looked at after its grace.
-    if (root.ownActionRecent) {
-      sleepRetryTimer.interval = 2000
-      sleepRetryTimer.restart()
-      return
-    }
+    if (retryHeldOff("sleep")) return
     if (root.sleepRetryStage === "suspend") suspendSystem("suspend-retry", true)
     else hibernateSystem("hibernate-retry", true)
   }
@@ -1726,11 +1808,11 @@ Item {
     }
   }
 
-  // Interval set by handleLockExit.
+  // Interval set by scheduleLockRetry.
   Timer {
     id: lockRetryTimer
     repeat: false
-    onTriggered: if (root.away && root.cycleEnabled && root.lockEnabled) root.lockSystem("lock-retry")
+    onTriggered: root.retryLock()
   }
 
   // Interval set by handleScreensaverLaunchExit.
@@ -1744,7 +1826,7 @@ Item {
   Timer {
     id: standbyRetryTimer
     repeat: false
-    onTriggered: if (root.away && root.standbyArmed) root.standbyDisplays("standby-retry")
+    onTriggered: root.retryStandby()
   }
 
   // Interval set by handleSleepExit.
