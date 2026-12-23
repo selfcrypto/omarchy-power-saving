@@ -694,19 +694,24 @@ Item {
     lockRetryTimer.restart()
   }
 
-  function startIdleCycle() {
-    if (root.idledThisCycle) {
-      logEvent("idle-cycle-already-running")
-      return
-    }
-
+  // Only marks the cycle as running; scheduleCycleStages times its stages.
+  function beginIdleCycle() {
     logEvent("idle-cycle-start", "screensaver=" + (root.screensaverEnabled ? root.screensaverTimeoutSeconds : "off")
       + " lock=" + (root.lockEnabled ? root.lockTimeoutSeconds : "off"))
     root.idledThisCycle = true
     root.screensaverStartedThisCycle = false
     root.screensaverRetries = 0
     // The tracked windows are kept: a screensaver started by hand may be up.
+  }
 
+  // The cycle monitor went idle, so the first stage is due now.
+  function startIdleCycle() {
+    if (root.idledThisCycle) {
+      logEvent("idle-cycle-already-running")
+      return
+    }
+
+    beginIdleCycle()
     if (root.screensaverEnabled && root.screensaverDelaySeconds === 0) launchScreensaver()
     if (root.lockEnabled && root.lockDelaySeconds === 0) {
       lockSystem("lock-timeout-immediate")
@@ -1927,6 +1932,10 @@ Item {
       logEvent("away-reschedule", "monitor-rearm")
       scheduleAwayStages()
     }
+    // Standby, suspend or hibernate started this absence and the cycle has not
+    // run in it. The new cycle monitor would count its whole timeout from now,
+    // so the cycle starts here and its stages keep their time from awaySince.
+    if (cycleRearmed && keepCycle && !root.idledThisCycle && !root.cycleDoneThisAway) beginIdleCycle()
     scheduleCycleStages()
   }
 

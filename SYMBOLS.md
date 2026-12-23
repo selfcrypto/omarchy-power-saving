@@ -146,7 +146,7 @@ Power saving: a bar icon (highlighted while "stay awake" is on) with a panel
 - component ThenHibernateRow L285: read-only, since the plugin cannot set it, and says how to on hover.
 - component StageGroup L382
 
-## Service.qml (2386 lines)
+## Service.qml (2395 lines)
 Power-saving idle service in five stages, each with its own switch and
 - property shell L59: Injected by omarchy-shell (the service loader).
 - property home L61
@@ -307,104 +307,105 @@ Power-saving idle service in five stages, each with its own switch and
 - function lockSystem L656: on its way; handleLockExit retries it when it is not confirmed.
 - function handleLockExit L671: (attemptOpen). After the last try the user gets a notification.
 - function scheduleLockRetry L690
-- function startIdleCycle L697
-- function scheduleCycleStages L724: The lock also has a time without a cycle: lockRestarted.
-- function cancelIdleCycle L730
-- function resetScreensaverWindows L748
-- function setScreensaverWindow L754
-- function handleScreensaverWindowOpened L761
-- function handleScreensaverWindowClosed L767
-- function eventParts L776
-- function adoptScreensaverWindows L784: nothing. So the open windows are read once at start and adopted.
-- function handleHyprlandEvent L803
-- property watchIdleSeconds L837: itself only exits on a key press or on losing focus.
-- property sleepRunning L838
-- property ownActionRunning L841: and only its launch holds activity off (markOwnAction's grace).
-- property ownActionRecent L844
-- function markOwnAction L846
-- function syncWatchMonitor L852
-- function resetStageAttempts L858: Nothing of one absence reaches the next.
-- function enterAway L869
-- function endAway L879: Ends the away state without treating it as the user coming back.
-- function noteIdle L898: awaySince.
-- function scheduleAwayStages L903
-- function scheduleAwayStage L909
-- function scheduleDeferredStages L933: has run: gone with the away state if the user is back, due now if not.
-- function fireAwayStandby L941: None fires under a sleep call: handleSleepExit schedules them again.
-- function fireAwaySuspend L949
-- function fireAwayHibernate L956
-- function stopScreensaver L967: has no process here.
-- function userReturned L982
-- function handleInput L994
-- function handleActivity L1000: A monitor reported activity: `source` is its stage.
-- function handleIdleChanged L1017
-- function handleWatchIdleChanged L1030
-- property dpmsOffCommand L1057: overtaken by that off, leaving the monitors dark with standbyActive false.
-- property dpmsOnCommand L1058
-- property displaysOffCheck L1062: checked: neither counts.
-- property standbyOffCommand L1065: Exit 0 is a confirmed standby, 4 a dispatch refused or without effect.
-- property nativeScreensaverStopCommand L1095: reason as the terminal one.
-- property screensaverStopCommand L1096
-- function standbyDisplays L1098
-- function wakeDisplays L1116
-- function requestDisplays L1127: one step in standbyOnProcess.
-- function runDisplaysStep L1137
-- function displaysStepDone L1147: request that came in meanwhile is applied instead of judging the old one.
-- function handleStandbyUnconfirmed L1170: stage stays on; a standby asked for by hand is not.
-- function handleStandbyIdleChanged L1184
-- property logindManager L1206: (panel, IPC) the prompt is allowed.
-- property logindCall L1207
-- function sleepCall L1209
-- function suspendSystem L1218
-- function hibernateSystem L1222
-- function setSuspendThenHibernate L1228: same write.
-- function sleepSystem L1240: The away state goes on until handleSleepExit knows the outcome.
-- function sleptSince L1284: only costs a retry.
-- function sleptSinceCall L1288
-- function handleSleepExit L1298: this one, only lets the stages it held back be scheduled.
-- function retrySleep L1336
-- function refreshHibernate L1353: set up or removed while the shell runs.
-- function applyHibernateProbe L1357
-- function handleHibernateIdleChanged L1371
-- function handleSuspendIdleChanged L1380
-- function stageEnabled L1391
-- function stageTimeout L1400
-- function stageJson L1409
-- function statusJson L1413
-- function mutateIdleConfig L1495: not written yet can still be overwritten (docs/decisions.md).
-- function readShellConfigNow L1518: watcher has not delivered yet is in fileEntrySettings.
-- function reloadFile L1526: one may have read the file before the last change. So it ends first.
-- function readSettingsNow L1533: disk now, the watchers may not have delivered the last change yet.
-- function readStayAwakeNow L1541
-- function probeFlag L1551: probe started since the last write ended counts (flagProbeCurrent).
-- function flagProbeCurrent L1562
-- function flagProbeEnded L1566
-- function screensaverFlagProbed L1570
-- function stayAwakeFlagProbed L1574
-- function flagOnDisk L1579: Omarchy's toggles are empty files: there is on.
-- function clearPendingWrites L1585
-- function retryPendingWrite L1597: pendingRetryLimit tries the file wins.
-- function stageStates L1618: Every stage as { key: { enabled, seconds } }, for IdleModel.timeoutBounds.
-- function stageTimeoutBounds L1629: is off has no neighbour limit; it is moved into range when turned on.
-- function setStageTimeout L1634
-- function timeoutWhenEnabled L1645: that keeps it in order with the other stage of its group.
-- function noteMoved L1653: Tells the panel a stage was moved; called only once the write went through.
-- function note L1657
-- function setStageEnabled L1662
-- function writeScreensaverToggle L1700: A second change while the first is being written waits for it.
-- function screensaverToggleWritten L1710
-- function setGatedStage L1723: The caller has read the settings (readSettingsNow).
-- function persistStayAwake L1743
-- function stayAwakePersisted L1759
-- function refreshStayAwakeState L1769
-- function applyShellConfigText L1773
-- function refreshScreensaverToggle L1792
-- function applyScreensaverOff L1797: The switch as read from its file. A request sets screensaverOff itself.
-- function applyStayAwake L1807: `persist` is a request; without it the value was read from the file.
-- function handleStockIdle L1835: this one stays paused instead of fighting them for the setting.
-- function setIdleEnabled L1851
-- function armMonitor L1883
-- function syncMonitors L1900
+- function beginIdleCycle L698: Only marks the cycle as running; scheduleCycleStages times its stages.
+- function startIdleCycle L708: The cycle monitor went idle, so the first stage is due now.
+- function scheduleCycleStages L729: The lock also has a time without a cycle: lockRestarted.
+- function cancelIdleCycle L735
+- function resetScreensaverWindows L753
+- function setScreensaverWindow L759
+- function handleScreensaverWindowOpened L766
+- function handleScreensaverWindowClosed L772
+- function eventParts L781
+- function adoptScreensaverWindows L789: nothing. So the open windows are read once at start and adopted.
+- function handleHyprlandEvent L808
+- property watchIdleSeconds L842: itself only exits on a key press or on losing focus.
+- property sleepRunning L843
+- property ownActionRunning L846: and only its launch holds activity off (markOwnAction's grace).
+- property ownActionRecent L849
+- function markOwnAction L851
+- function syncWatchMonitor L857
+- function resetStageAttempts L863: Nothing of one absence reaches the next.
+- function enterAway L874
+- function endAway L884: Ends the away state without treating it as the user coming back.
+- function noteIdle L903: awaySince.
+- function scheduleAwayStages L908
+- function scheduleAwayStage L914
+- function scheduleDeferredStages L938: has run: gone with the away state if the user is back, due now if not.
+- function fireAwayStandby L946: None fires under a sleep call: handleSleepExit schedules them again.
+- function fireAwaySuspend L954
+- function fireAwayHibernate L961
+- function stopScreensaver L972: has no process here.
+- function userReturned L987
+- function handleInput L999
+- function handleActivity L1005: A monitor reported activity: `source` is its stage.
+- function handleIdleChanged L1022
+- function handleWatchIdleChanged L1035
+- property dpmsOffCommand L1062: overtaken by that off, leaving the monitors dark with standbyActive false.
+- property dpmsOnCommand L1063
+- property displaysOffCheck L1067: checked: neither counts.
+- property standbyOffCommand L1070: Exit 0 is a confirmed standby, 4 a dispatch refused or without effect.
+- property nativeScreensaverStopCommand L1100: reason as the terminal one.
+- property screensaverStopCommand L1101
+- function standbyDisplays L1103
+- function wakeDisplays L1121
+- function requestDisplays L1132: one step in standbyOnProcess.
+- function runDisplaysStep L1142
+- function displaysStepDone L1152: request that came in meanwhile is applied instead of judging the old one.
+- function handleStandbyUnconfirmed L1175: stage stays on; a standby asked for by hand is not.
+- function handleStandbyIdleChanged L1189
+- property logindManager L1211: (panel, IPC) the prompt is allowed.
+- property logindCall L1212
+- function sleepCall L1214
+- function suspendSystem L1223
+- function hibernateSystem L1227
+- function setSuspendThenHibernate L1233: same write.
+- function sleepSystem L1245: The away state goes on until handleSleepExit knows the outcome.
+- function sleptSince L1289: only costs a retry.
+- function sleptSinceCall L1293
+- function handleSleepExit L1303: this one, only lets the stages it held back be scheduled.
+- function retrySleep L1341
+- function refreshHibernate L1358: set up or removed while the shell runs.
+- function applyHibernateProbe L1362
+- function handleHibernateIdleChanged L1376
+- function handleSuspendIdleChanged L1385
+- function stageEnabled L1396
+- function stageTimeout L1405
+- function stageJson L1414
+- function statusJson L1418
+- function mutateIdleConfig L1500: not written yet can still be overwritten (docs/decisions.md).
+- function readShellConfigNow L1523: watcher has not delivered yet is in fileEntrySettings.
+- function reloadFile L1531: one may have read the file before the last change. So it ends first.
+- function readSettingsNow L1538: disk now, the watchers may not have delivered the last change yet.
+- function readStayAwakeNow L1546
+- function probeFlag L1556: probe started since the last write ended counts (flagProbeCurrent).
+- function flagProbeCurrent L1567
+- function flagProbeEnded L1571
+- function screensaverFlagProbed L1575
+- function stayAwakeFlagProbed L1579
+- function flagOnDisk L1584: Omarchy's toggles are empty files: there is on.
+- function clearPendingWrites L1590
+- function retryPendingWrite L1602: pendingRetryLimit tries the file wins.
+- function stageStates L1623: Every stage as { key: { enabled, seconds } }, for IdleModel.timeoutBounds.
+- function stageTimeoutBounds L1634: is off has no neighbour limit; it is moved into range when turned on.
+- function setStageTimeout L1639
+- function timeoutWhenEnabled L1650: that keeps it in order with the other stage of its group.
+- function noteMoved L1658: Tells the panel a stage was moved; called only once the write went through.
+- function note L1662
+- function setStageEnabled L1667
+- function writeScreensaverToggle L1705: A second change while the first is being written waits for it.
+- function screensaverToggleWritten L1715
+- function setGatedStage L1728: The caller has read the settings (readSettingsNow).
+- function persistStayAwake L1748
+- function stayAwakePersisted L1764
+- function refreshStayAwakeState L1774
+- function applyShellConfigText L1778
+- function refreshScreensaverToggle L1797
+- function applyScreensaverOff L1802: The switch as read from its file. A request sets screensaverOff itself.
+- function applyStayAwake L1812: `persist` is a request; without it the value was read from the file.
+- function handleStockIdle L1840: this one stays paused instead of fighting them for the setting.
+- function setIdleEnabled L1856
+- function armMonitor L1888
+- function syncMonitors L1905
 
 ## tests/idle-model.test.js (259 lines)
 Stage order within a group: `node --test tests/`.
@@ -418,12 +419,12 @@ Runs Service.qml's own properties, functions, timers and change handlers in
 - function serviceQml L55
 - function runService L160
 
-## tests/service.test.js (2201 lines)
+## tests/service.test.js (2289 lines)
 Service.qml run headless (tests/service-harness.js). Skipped without quickshell.
 - function run L8
-- function lockAttempt L435: before the lock was confirmed, and a refusal or timeout was never retried.
-- function standbyAttempt L513: stage marked done before its helper confirmed it.
-- function sleepAttempt L624: an hour back, as the wall clock does over a suspend.
-- function screensaverAttempt L797
-- function launchHelpers L884: has the fakes first, and the native install folder is a temp one.
-- function probeMode L983: The probe is Service.qml's own check run as a real process; HOME is the temp folder.
+- function lockAttempt L523: before the lock was confirmed, and a refusal or timeout was never retried.
+- function standbyAttempt L601: stage marked done before its helper confirmed it.
+- function sleepAttempt L712: an hour back, as the wall clock does over a suspend.
+- function screensaverAttempt L885
+- function launchHelpers L972: has the fakes first, and the native install folder is a temp one.
+- function probeMode L1071: The probe is Service.qml's own check run as a real process; HOME is the temp folder.

@@ -309,6 +309,94 @@ test("turning lock on while the user is here starts nothing", { skip }, () => {
   assert.deepStrictEqual(r, { lockTimer: false, screensaverTimer: false, lockRun: 0, away: false })
 })
 
+// Finding 1 of the Codex review of 1.6.3: standby started the absence with screensaver and
+// lock off, so no cycle was running when one of them was switched on.
+const standbyOnly = `
+  function standbyAbsence(entry) {
+    applyScreensaverOff(true, "test")
+    config(Object.assign({ standbyEnabled: true, standby: 600 }, entry))
+    standbyMonitor.isIdle = true
+    handleStandbyIdleChanged()
+    check(away && !idledThisCycle, "absence without a cycle")
+    watchMonitor.isIdle = true
+  }
+  function secondsLeft(timer) { return timer.running ? Math.round(timer.interval / 1000) : -1 }
+`
+test("a lock turned on during a standby-only absence locks at its time", { skip }, () => {
+  const r = run(standbyOnly + `
+    standbyAbsence({ lock: 900, lockEnabled: false })
+    result("answer", ipc.stage("lock", "on"))
+    result("left", secondsLeft(lockTimer))
+    result("locking", lockProcess.running)
+    // 300 s later.
+    awaySince -= 300000
+    scheduleCycleStages()
+    after(100, function() {
+      result("locked", lockProcess.running)
+      result("away", away)
+      done()
+    })
+  `)
+  assert.deepStrictEqual(r, { answer: "on", left: 300, locking: false, locked: true, away: true })
+})
+
+for (const stage of ["screensaver", "lock"]) test("a " + stage + " turned on past its time during a standby-only absence starts at once", { skip }, () => {
+  const r = run(standbyOnly + `
+    standbyAbsence({ screensaver: 300, lock: 500, lockEnabled: false })
+    result("answer", ipc.stage("${stage}", "on"))
+    after(100, function() {
+      result("started", ${stage}Process.running)
+      result("away", away)
+      done()
+    })
+  `)
+  assert.deepStrictEqual(r, { answer: "on", started: true, away: true })
+})
+
+test("a lock retimed during an absence whose cycle has not started locks at its new time", { skip }, () => {
+  const r = run(standbyOnly + `
+    standbyAbsence({ lock: 900 })
+    result("answer", ipc.timeout("lock", "1000"))
+    result("left", secondsLeft(lockTimer))
+    done()
+  `)
+  assert.deepStrictEqual(r, { answer: "ok", left: 400 })
+})
+
+test("a lock turned on during a standby-only absence ends with the user's return", { skip }, () => {
+  const r = run(standbyOnly + `
+    standbyAbsence({ lock: 900, lockEnabled: false })
+    ipc.stage("lock", "on")
+    result("scheduled", lockTimer.running)
+    watchMonitor.isIdle = false
+    handleWatchIdleChanged()
+    result("away", away)
+    result("cycle", idledThisCycle)
+    result("lockTimer", lockTimer.running)
+    done()
+  `)
+  assert.deepStrictEqual(r, { scheduled: true, away: false, cycle: false, lockTimer: false })
+})
+
+for (const back of [true, false]) test("a lock turned on past its time during the standby's grace waits for the activity check, user " + (back ? "back" : "away"), { skip }, () => {
+  const r = run(standbyOnly + `
+    standbyAbsence({ lock: 500, lockEnabled: false })
+    markOwnAction()
+    watchMonitor.isIdle = ${!back}
+    ipc.stage("lock", "on")
+    result("lockTimerAtOnce", lockTimer.running)
+    result("deferred", overdueDeferred)
+    // The stage's own standby would start another own action.
+    standbyAwayTimer.stop()
+    after(2000, function() {
+      result("locked", lockProcess.running)
+      result("away", away)
+      done()
+    })
+  `)
+  assert.deepStrictEqual(r, { lockTimerAtOnce: false, deferred: true, locked: !back, away: !back })
+})
+
 // Finding 3 of the Codex review: DPMS steps in order, the latest request wins.
 // A step "exits" here by clearing the stand-in's running and calling the exit handler's function.
 test("a wake during the standby cleanup skips the off and leaves the monitors on", { skip }, () => {
