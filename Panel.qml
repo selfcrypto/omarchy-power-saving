@@ -25,6 +25,20 @@ Panel {
 
   readonly property var svc: bar && bar.shell && typeof bar.shell.serviceFor === "function" ? bar.shell.serviceFor("io.github.selfcrypto.power-saving") : null
   readonly property bool ready: svc !== null && svc !== undefined
+  // The bar injects this plugin's entry as the host holds it in memory, which
+  // is ahead of shell.json, and again in the same turn as every change. The
+  // service gets each one. The bar sets `bar` before `settings`, so until the
+  // first injection `settings` is the base's empty object, not the entry. A
+  // service from before an update stays loaded and may lack the function.
+  property bool settingsInjected: false
+  onSettingsChanged: {
+    if (bar) settingsInjected = true
+    handSettings()
+  }
+  onSvcChanged: handSettings()
+  function handSettings() {
+    if (settingsInjected && svc && typeof svc.noteHostEntry === "function") svc.noteHostEntry(settings)
+  }
   readonly property bool stayAwake: ready ? svc.stayAwake : false
   readonly property bool powerSaving: ready && !svc.stayAwake && !svc.stockIdleEnabled
 

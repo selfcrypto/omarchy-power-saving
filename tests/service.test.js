@@ -159,6 +159,140 @@ test("a write keeps a key changed on disk that the watcher has not read yet", { 
   assert.strictEqual(r.pending, 0)
 })
 
+// The finding of the marketplace review of 1.6.3: a change the host accepted
+// and had not saved yet was overwritten by the plugin's next write.
+const unsavedHost = body => run(`
+  after(300, function() {
+    fileHost(fileEntrySettings, 80)
+    addPanel()
+    ${body}
+    after(900, function() {
+      result("host", hostMemory)
+      result("file", fileEntrySettings)
+      result("effective", entrySettings)
+      result("pending", pendingWrites.length)
+      done()
+    })
+  })
+`, { realConfig: true, shellEntry: { screensaver: 150, lock: 300, lockEnabled: true, standby: 600, standbyEnabled: false } })
+
+const unsavedCases = [
+  ["bar set, then a switch", `
+    hostSet("lock", 1200)
+    setStageEnabled("standby", true)`, { lock: 1200, standbyEnabled: true }],
+  ["a switch, bar set, then a time", `
+    setStageEnabled("standby", true)
+    hostSet("lock", 1200)
+    setStageTimeout("standby", 700)`, { lock: 1200, standby: 700, standbyEnabled: true }],
+  ["bar set twice on one key, then a switch", `
+    hostSet("lock", 1200)
+    hostSet("lock", 1300)
+    setStageEnabled("standby", true)`, { lock: 1300, standbyEnabled: true }],
+  ["bar set, then a switch, with a panel on each of two monitors", `
+    addPanel()
+    hostSet("lock", 1200)
+    result("once", pendingWrites.length)
+    setStageEnabled("standby", true)`, { lock: 1200, standbyEnabled: true }, { once: 1 }],
+  ["bar set on an entry that had no such key, then a switch", `
+    hostSet("suspend", 2400)
+    setStageEnabled("standby", true)`, { suspend: 2400, standbyEnabled: true }],
+]
+for (const [name, body, changed, more] of unsavedCases) {
+  test("a change the host has not saved is kept: " + name, { skip }, () => {
+    const entry = Object.assign({ screensaver: 150, lock: 300, lockEnabled: true, standby: 600, standbyEnabled: false }, changed)
+    assert.deepStrictEqual(unsavedHost(body), Object.assign({ host: entry, file: entry, effective: entry, pending: 0 }, more))
+  })
+}
+
+test("a time the host already took from bar set is not refused", { skip }, () => {
+  const r = unsavedHost(`
+    hostSet("lock", 1200)
+    result("same", setStageTimeout("lock", 1200))
+    result("writes", hostWrites)
+    result("other", setStageTimeout("lock", 1100))`)
+  assert.strictEqual(r.same, true)
+  assert.strictEqual(r.writes, 1)
+  assert.strictEqual(r.other, true)
+  assert.strictEqual(r.file.lock, 1100)
+  assert.strictEqual(r.pending, 0)
+})
+
+test("the service's own write, handed back by the panel, is recorded once", { skip }, () => {
+  const r = unsavedHost(`
+    addPanel()
+    setStageEnabled("standby", true)
+    result("own", pendingWrites)
+    result("noted", hostEntrySettings.standbyEnabled)
+    // The host lost it: the retry sends it again and gets the same echo.
+    hostMemory.standbyEnabled = false
+    retryPendingWrite()
+    result("retried", pendingWrites)
+    result("writes", hostWrites)
+    result("event", lastEvent)`)
+  const own = [{ changes: { standbyEnabled: true }, before: { standbyEnabled: false } }]
+  assert.deepStrictEqual(r.own, own)
+  assert.strictEqual(r.noted, true)
+  assert.deepStrictEqual(r.retried, own)
+  assert.strictEqual(r.writes, 2)
+  assert.match(r.event, /^config-retry/)
+  assert.strictEqual(r.file.standbyEnabled, true)
+  assert.strictEqual(r.pending, 0)
+})
+
+test("a retry keeps a change the host has not saved", { skip }, () => {
+  const r = unsavedHost(`
+    setStageEnabled("standby", true)
+    hostSet("lock", 1200)
+    hostMemory.standbyEnabled = false
+    retryPendingWrite()
+    result("retried", hostEntry)`)
+  assert.strictEqual(r.retried.lock, 1200)
+  assert.strictEqual(r.retried.standbyEnabled, true)
+  assert.strictEqual(r.file.lock, 1200)
+  assert.strictEqual(r.file.standbyEnabled, true)
+})
+
+test("a panel hands nothing over before the bar sets its settings, an empty entry included after", { skip }, () => {
+  const r = run(`
+    after(300, function() {
+      fileHost({}, 80)
+      var panel = addBarePanel()
+      result("bare", hostEntrySettings)
+      injectSettings(panel)
+      result("injected", hostEntrySettings)
+      hostSet("lock", 1200)
+      result("lock", stageTimeout("lock"))
+      result("pending", pendingWrites.length)
+      setStageEnabled("standby", true)
+      result("written", hostEntry)
+      done()
+    })
+  `, { realConfig: true, shellEntry: {} })
+  assert.strictEqual(r.bare, null)
+  assert.deepStrictEqual(r.injected, {})
+  assert.strictEqual(r.lock, 1200)
+  assert.strictEqual(r.pending, 1)
+  assert.deepStrictEqual(r.written, { lock: 1200, standbyEnabled: true })
+})
+
+test("an entry handed over with nothing new changes nothing", { skip }, () => {
+  const r = unsavedHost(`
+    injectSettings(panels[0])
+    addPanel()
+    result("same", [pendingWrites.length, pendingSettleTimer.running, hostWrites])
+    // An edit on disk that this service has read and the host has not: the
+    // host's older value is no change, and loading the edit later is not new.
+    applyShellConfigText(JSON.stringify({ bar: { layout: { right: [Object.assign({ id: pluginId }, hostMemory, { lock: 500 })] } } }))
+    injectSettings(panels[0])
+    result("older", [pendingWrites.length, stageTimeout("lock")])
+    hostMemory.lock = 500
+    injectSettings(panels[0])
+    result("loaded", [pendingWrites.length, stageTimeout("lock")])`)
+  assert.deepStrictEqual(r.same, [0, false, 0])
+  assert.deepStrictEqual(r.older, [0, 500])
+  assert.deepStrictEqual(r.loaded, [0, 500])
+})
+
 test("a retry is built on the file as it is now, not on the entry first sent", { skip }, () => {
   const r = run(`
     config({ screensaver: 150, lock: 900, lockEnabled: true })

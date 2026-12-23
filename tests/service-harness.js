@@ -28,7 +28,14 @@
 //                handlers), and fileHost(entry, delayMs) installs a host that
 //                writes that file through another FileView, delayMs late, and,
 //                like the real host, answers false when its copy already
-//                holds the entry (hostWrites counts the writes)
+//                holds the entry (hostWrites counts the writes). With it:
+//                  hostSet(key, value)  what `omarchy bar set` does: the host's copy
+//                                       changes at once, the file delayMs later
+//                  addPanel()           a panel as the bar makes it, with Panel.qml's
+//                                       own hand-over of `settings`: gets `bar`, then
+//                                       the host's copy of the entry, then every change
+//                                       of it before the call that made it returns
+//                  addBarePanel()       the same, before the bar sets `settings`
 //   realFlags    the screensaver and Stay Awake flags with Service.qml's own
 //                probes, writers and watchers, on files in the temp HOME.
 //                omarchy-toggle is a stand-in that waits 0.3 s before it writes
@@ -56,6 +63,7 @@ function serviceQml(body, options) {
   options = options || {}
   const source = fs.readFileSync(path.join(repo, "Service.qml"), "utf8")
   const props = block(source, "  // Injected", "  function secondsFromConfig")
+  const panel = block(fs.readFileSync(path.join(repo, "Panel.qml"), "utf8"), "  readonly property var svc:", "  readonly property bool stayAwake:")
   const functions = (source.match(/^  function [\s\S]*?^  }/gm) || []).join("\n")
   const timers = (source.match(/^  Timer \{[\s\S]*?^  }/gm) || []).join("\n")
   // With their continuation lines (indented deeper).
@@ -127,18 +135,49 @@ function serviceQml(body, options) {
   property var hostMemory: null
   property int hostWrites: 0
   ${options.realConfig ? `FileView { id: hostWriter; path: root.shellConfigPath; atomicWrites: true; printErrors: false }
+  property int hostDelayMs: 0
+  property var panels: []
+  Component { id: panelComponent
+    QtObject {
+      property var bar: null
+      property var settings: ({})
+    ${panel}
+    }
+  }
   function fileHost(entry, delayMs) {
     root.hostMemory = JSON.parse(JSON.stringify(entry))
+    root.hostDelayMs = delayMs
     root.shell = { updateEntryInline: function(id, next) {
       if (JSON.stringify(next) === JSON.stringify(root.hostMemory)) return false
-      root.hostMemory = JSON.parse(JSON.stringify(next))
       root.hostEntry = JSON.parse(JSON.stringify(next))
-      root.hostWrites++
-      var text = JSON.stringify({ bar: { layout: { right: [Object.assign({ id: pluginId }, next)] } } })
-      if (delayMs > 0) after(delayMs, function() { hostWriter.setText(text) })
-      else hostWriter.setText(text)
+      hostAccept(next)
       return true
     } }
+  }
+  function hostAccept(next) {
+    root.hostMemory = JSON.parse(JSON.stringify(next))
+    root.hostWrites++
+    for (var i = 0; i < root.panels.length; i++) injectSettings(root.panels[i])
+    var text = JSON.stringify({ bar: { layout: { right: [Object.assign({ id: pluginId }, next)] } } })
+    if (hostDelayMs > 0) after(hostDelayMs, function() { hostWriter.setText(text) })
+    else hostWriter.setText(text)
+  }
+  function hostSet(key, value) {
+    var next = JSON.parse(JSON.stringify(root.hostMemory))
+    next[key] = value
+    hostAccept(next)
+  }
+  function injectSettings(panel) { panel.settings = JSON.parse(JSON.stringify(root.hostMemory)) }
+  function addBarePanel() {
+    var panel = panelComponent.createObject(root)
+    panel.bar = { shell: { serviceFor: function(id) { return id === pluginId ? root : null } } }
+    root.panels = root.panels.concat([panel])
+    return panel
+  }
+  function addPanel() {
+    var panel = addBarePanel()
+    injectSettings(panel)
+    return panel
   }` : ""}
   Component.onCompleted: Qt.callLater(function() {
     root.shell = { updateEntryInline: function(id, next) { root.hostEntry = JSON.parse(JSON.stringify(next)); return true } }

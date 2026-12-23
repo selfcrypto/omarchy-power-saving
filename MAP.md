@@ -12,7 +12,7 @@ grep it). This file says what each file is for and where to go for a kind of cha
 | Which stage times are allowed | `IdleModel.js` (`GROUP_ORDER`, `timeoutBounds`, `MAX_TIMEOUT_SECONDS`, `cappedBounds`, `timeoutFromConfig`), `Service.qml` (`setStageTimeout`, `stageTimeoutBounds`, `timeoutWhenEnabled`) | `tests/idle-model.test.js`, `tests/service.test.js`, README "Order within a group" and "Configuration" |
 | Reading the screensaver and Stay Awake flags, old answers against new requests | `Service.qml` (`screensaverFlag`, `stayAwakeFlag`, `probeFlag`, `flagProbeCurrent`, `flagProbeEnded`, `screensaverToggleWritten`, `stayAwakePersisted`, `reloadFile`) | the "flag probe" rows in `tests/service.test.js` |
 | Switching a stage on or off, any settings action | `Service.qml` (`setStageEnabled`, `setGatedStage`, `setStageTimeout`, `setSuspendThenHibernate`; each reads first with `readSettingsNow`; `writeScreensaverToggle`, `readStayAwakeNow`) | the "settings action over a change on disk" rows in `tests/service.test.js` (a new action gets its row) |
-| How a config write lands, writes close together | `Service.qml` (`mutateIdleConfig`, `readShellConfigNow`, `pendingWrites`, `pendingSettleTimer`, `retryPendingWrite`, `applyShellConfigText`), `IdleModel.js` (`entryChanges`, `entryInEffect`, `pendingAfterLoad`) | `tests/idle-model.test.js`, `tests/service.test.js` |
+| How a config write lands, writes close together, a `bar set` the host has not saved | `Service.qml` (`mutateIdleConfig`, `readShellConfigNow`, `noteHostEntry`, `writeHostEntry`, `pendingWrites`, `pendingSettleTimer`, `retryPendingWrite`, `applyShellConfigText`), `Panel.qml` (`handSettings`), `IdleModel.js` (`entryChanges`, `entryInEffect`, `pendingAfterLoad`) | `tests/idle-model.test.js`, `tests/service.test.js` |
 | Config keys and their defaults | `Service.qml` (`default*Seconds`), `IdleModel.js` (`STAGE_KEYS`, `mergedStageConfig`) | README "Configuration" |
 | Monitor standby and wake (DPMS) | `Service.qml` (`standbyDisplays`, `wakeDisplays`, `requestDisplays`, `displaysStepDone`, `standbyOffCommand`, `handleStandbyUnconfirmed`, `ipcStandbyTimer`) | `tests/service.test.js`, README "Technical notes" |
 | When a retry ends, for every stage | `Service.qml` (`cancelRetries`, `beginAttempt`, `attemptOpen`, `retryHeldOff`, `resetStageAttempts`) | the retry matrix in `tests/service.test.js` (a new stage or transition gets its row) |
@@ -36,13 +36,13 @@ grep it). This file says what each file is for and where to go for a kind of cha
 | File | Role |
 |---|---|
 | `Service.qml` | Loaded once by the shell: idle monitors, stage timers, screensaver, DPMS standby, lock, suspend, hibernate, stay awake, config writes, IPC |
-| `Panel.qml` | Bar icon and panel, one per monitor; reads and calls the service only |
+| `Panel.qml` | Bar icon and panel, one per monitor; reads and calls the service only, and hands it the entry the bar injects |
 | `IdleSchedule.qml` | The stages as dots in firing order; a click switches a stage |
 | `MinutesField.qml` | Minutes spin box with −/+ buttons and key-by-key digit entry |
 | `AccentSwitch.qml` | On/off switch of the panel: stock size, accent track when on |
 | `IdleModel.js` | Pure helpers: config parsing, stage order and bounds, summaries |
 | `tests/idle-model.test.js` | Stage bounds, clamping, summary order, config writes before a reload |
 | `tests/service.test.js` | `Service.qml` run headless through its own functions and bindings; skipped without quickshell |
-| `tests/service-harness.js` | Builds that headless service from `Service.qml` with inert processes, monitors and file views (`realConfig`, `realFlags` use the real ones on temp files) |
+| `tests/service-harness.js` | Builds that headless service from `Service.qml` with inert processes, monitors and file views (`realConfig`, `realFlags` use the real ones on temp files; `hostSet`, `addPanel` play `omarchy bar set` and the bar) |
 | `manifest.json` | Plugin id, version, marketplace descriptions, entry points |
 | `preview.png` | Marketplace image, 1920×960, made from a screenshot of the panel |

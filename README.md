@@ -391,8 +391,10 @@ Stage names for `stage` and `timeout` are `screensaver`, `standby`, `lock`,
   one config event late.
 - Every settings write reads `shell.json` at that moment and changes only the
   keys it sets, so a change made with `omarchy bar set` or an editor is kept.
-  The shell writes the file a few milliseconds after it accepts a change, and
-  a panel change inside that window can still undo it.
+- The shell writes the file a few milliseconds after it accepts a change. The
+  panel gets the change at once and passes it to the service, so a write inside
+  that window keeps it too. This needs a bar on screen: with no monitor
+  connected only the file counts.
 
 ## Working on the code
 
