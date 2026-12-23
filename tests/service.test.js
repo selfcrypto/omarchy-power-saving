@@ -616,3 +616,142 @@ test("the off step confirms only when no monitor in use reads on", { skip }, () 
     fs.rmSync(dir, { recursive: true, force: true })
   }
 })
+
+// Suspend at 1800 s with standby at 600 s already done, the call refused.
+// The stand-in run ends with `code`; `slept` first moves the start of the call
+// an hour back, as the wall clock does over a suspend.
+function sleepAttempt(stage, code, slept) {
+  return `
+    function endSleep(code) {
+      var process = "${stage}" === "suspend" ? suspendProcess : hibernateProcess
+      process.running = false
+      handleSleepExit("${stage}", code)
+    }
+    function fire() { if ("${stage}" === "suspend") fireAwaySuspend(); else fireAwayHibernate() }
+    canHibernate = true
+    config({ standby: 600, standbyEnabled: true, lock: 900, lockEnabled: true, ${stage}: 1800, ${stage}Enabled: true })
+    noteIdle(1800)
+    standbyFiredThisAway = true
+    fire()
+    result("awayDuringCall", away)
+    ${slept ? "sleepCallAt -= 3600000" : ""}
+    endSleep(${code})
+  `
+}
+
+for (const stage of ["suspend", "hibernate"]) for (const code of [1, 124])
+  test("a refused " + stage + " (exit " + code + ") keeps the away state and is tried again", { skip }, () => {
+    const r = run(sleepAttempt(stage, code) + `
+      result("away", away)
+      result("retryInterval", sleepRetryTimer.running ? sleepRetryTimer.interval : 0)
+      lockProcess.running = false
+      handleLockExit(0)
+      ownActionTimer.stop()
+      sleepRetryTimer.interval = 50
+      sleepRetryTimer.restart()
+      after(300, function() {
+        result("retrying", ${stage}Process.running)
+        endSleep(0)
+        result("awayAfterAccepted", away)
+        result("retryAfterAccepted", sleepRetryTimer.running)
+        done()
+      })
+    `)
+    assert.deepStrictEqual(r, { awayDuringCall: true, away: true, retryInterval: 60000, retrying: true,
+      awayAfterAccepted: false, retryAfterAccepted: false })
+  })
+
+for (const code of [0, 1, 124]) test("no suspend retry after a real suspend and resume (exit " + code + ")", { skip }, () => {
+  const r = run(sleepAttempt("suspend", code, true) + `
+    result("away", away)
+    result("retry", sleepRetryTimer.running)
+    result("standby", standbyAwayTimer.running || overdueDeferred)
+    done()
+  `)
+  assert.deepStrictEqual(r, { awayDuringCall: true, away: false, retry: false, standby: false })
+})
+
+test("a sleep between the refusal and the retry ends the absence instead", { skip }, () => {
+  const r = run(sleepAttempt("suspend", 1) + `
+    sleepCallAt -= 3600000
+    retrySleep()
+    result("suspending", suspendProcess.running)
+    result("away", away)
+    done()
+  `)
+  assert.deepStrictEqual(r, { awayDuringCall: true, suspending: false, away: false })
+})
+
+test("a refused suspend confirms the lock and turns the monitors off again", { skip }, () => {
+  const r = run(sleepAttempt("suspend", 1) + `
+    result("lockCheck", lockProcess.running && lockProcess.command[lockProcess.command.length - 1].indexOf("[[ $(omarchy-shell lock isLocked") === 0)
+    lockProcess.running = false
+    handleLockExit(0)
+    // The wake that ran ahead of the call.
+    standbyOnProcess.running = false
+    displaysStepDone(0)
+    watchMonitor.isIdle = true
+    after(1900, function() {
+      result("standbyStep", displaysStep)
+      result("away", away)
+      done()
+    })
+  `)
+  assert.deepStrictEqual(r, { awayDuringCall: true, lockCheck: true, standbyStep: "cleanup", away: true })
+})
+
+test("the suspend retries end after three, on the user's return and with the stage", { skip }, () => {
+  const r = run(sleepAttempt("suspend", 1) + `
+    var intervals = [sleepRetryTimer.interval]
+    for (var i = 0; i < 3; i++) {
+      sleepRetryTimer.stop()
+      suspendSystem("suspend-retry")
+      endSleep(1)
+      intervals.push(sleepRetryTimer.running ? sleepRetryTimer.interval : 0)
+    }
+    result("intervals", intervals)
+    endAway("test")
+    noteIdle(1800)
+    fire()
+    endSleep(1)
+    result("newAbsence", sleepRetryTimer.running ? sleepRetryTimer.interval : 0)
+    userReturned("activity")
+    result("afterReturn", sleepRetryTimer.running)
+    noteIdle(1800)
+    fire()
+    setStageEnabled("suspend", false)
+    endSleep(1)
+    result("stageOff", sleepRetryTimer.running)
+    done()
+  `)
+  assert.deepStrictEqual(r.intervals, [60000, 300000, 900000, 0])
+  assert.deepStrictEqual([r.newAbsence, r.afterReturn, r.stageOff], [60000, false, false])
+})
+
+test("input under a sleep call is held off before the sleep and is the user after it", { skip }, () => {
+  const r = run(`
+    config({ suspend: 1800, suspendEnabled: true, lockEnabled: false })
+    noteIdle(1800)
+    fireAwaySuspend()
+    handleActivity("watch")
+    result("lockScreen", away)
+    sleepCallAt -= 3600000
+    handleActivity("watch")
+    result("afterResume", away)
+    done()
+  `)
+  assert.deepStrictEqual(r, { lockScreen: true, afterResume: false })
+})
+
+test("a suspend asked for by hand is not tried again when refused", { skip }, () => {
+  const r = run(`
+    config({ suspend: 1800, suspendEnabled: true })
+    suspendSystem("panel")
+    suspendProcess.running = false
+    handleSleepExit("suspend", 1)
+    result("retry", sleepRetryTimer.running)
+    result("callAt", sleepCallAt)
+    done()
+  `)
+  assert.deepStrictEqual(r, { retry: false, callAt: 0 })
+})

@@ -50,7 +50,7 @@ function serviceQml(body, options) {
   const functions = (source.match(/^  function [\s\S]*?^  }/gm) || []).join("\n")
   const timers = (source.match(/^  Timer \{[\s\S]*?^  }/gm) || []).join("\n")
   // With their continuation lines (indented deeper).
-  const commands = (source.match(/^  readonly property (?:string (?:displaysOnCheck|dpmsOffCommand|dpmsOnCommand|displaysOffCheck|standbyOffCommand|screensaverStopCommand|lockedCheck|lockCommand)):.*(?:\n    .*)*$/gm) || []).join("\n")
+  const commands = (source.match(/^  readonly property (?:string (?:displaysOnCheck|dpmsOffCommand|dpmsOnCommand|displaysOffCheck|standbyOffCommand|screensaverStopCommand|lockedCheck|lockCommand|logindCall|suspendCall)):.*(?:\n    .*)*$/gm) || []).join("\n")
   const processes = [...source.matchAll(/^  Process \{\n    id: (\w+)/gm)].map(m => m[1])
   const fileViews = [...source.matchAll(/^  FileView \{\n    id: (\w+)/gm)].map(m => m[1])
   const handlers = block(source, "  onCycleEnabledChanged:", "  Timer {\n    id: orderNoteTimer")
@@ -65,7 +65,7 @@ function serviceQml(body, options) {
     .concat(fileViews.filter(id => realFileViews.indexOf(id) < 0).map(id => `  QtObject { id: ${id}; property int reloads: 0; function reload() { reloads++; root.stubReload("${id}") } function waitForJob() { root.stubWait("${id}"); return true } }`))
     .join("\n")
   // With their continuation lines (indented deeper).
-  const ownActions = (source.match(/^  readonly property (?:bool ownAction\w+|real watchIdleSeconds):.*(?:\n    .*)*$/gm) || []).join("\n")
+  const ownActions = (source.match(/^  readonly property (?:bool (?:ownAction\w+|sleepRunning)|real watchIdleSeconds):.*(?:\n    .*)*$/gm) || []).join("\n")
   const scaffold = `
   Component { id: monitorComponent
     QtObject {
@@ -76,6 +76,7 @@ function serviceQml(body, options) {
     }
   }
   ${ownActions}
+  ElapsedTimer { id: sleepClock }
   onOwnActionRunningChanged: markOwnAction()
   property var hostEntry: ({})
   property var disk: null
