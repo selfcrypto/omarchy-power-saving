@@ -145,6 +145,8 @@ Screensaver:
 - The switch is Omarchy's own `screensaver-off` toggle, so the Omarchy menu
   and the panel always show the same state.
 - It is not started while the monitors are off.
+- If it does not come up, it is tried again after 5, 15 and 30 seconds while
+  you are still away.
 
 Standby:
 
@@ -154,6 +156,8 @@ Standby:
 - A running screensaver is closed first. This does not count as activity, so
   the lock still fires on time.
 - Idle inhibitors are respected. A playing video keeps the monitors on.
+- Counts as done only when the monitors are off. If one is still on, standby is
+  tried again after 5, 15 and 30 seconds while you are still away.
 
 Lock:
 
@@ -170,6 +174,9 @@ Suspend:
   black screen.
 - Goes through logind and needs no privileges.
 - Idle inhibitors are respected.
+- When logind refuses, the monitors turn off again (if standby is on and due)
+  and suspend is tried again after 1, 5 and 15 minutes while you are still
+  away. After a real suspend it is not tried again. Hibernate does the same.
 
 Hibernate:
 
@@ -324,8 +331,9 @@ Stage names for `stage` and `timeout` are `screensaver`, `standby`, `lock`,
   idle monitor when the screensaver opens or closes and when the lock screen
   comes up, so monitors alone would delay the later stages.
 - Activity reported while the service starts or closes the screensaver,
-  locks or turns the monitors off, and for 1.5 seconds after, is taken to be
-  that action and is ignored.
+  locks, turns the monitors off or asks for a suspend or hibernation, and for
+  1.5 seconds after, is taken to be that action and is ignored. After a resume
+  it is you.
 - Every command the service runs has a time limit: 30 seconds for the
   screensaver launch, 20 for the lock, 10 for each monitor step, 120 for
   suspend and hibernate. A command still running then is killed with
@@ -353,6 +361,10 @@ Stage names for `stage` and `timeout` are `screensaver`, `standby`, `lock`,
 - The screensaver is closed before the DPMS off. Its exit restores the cursor
   through a Hyprland config keyword, and that makes Hyprland turn the
   monitors back on.
+- The monitors count as off when no connected and enabled connector in
+  `/sys/class/drm` reads `On`, checked for up to 2 seconds after the dispatch.
+- A real suspend or hibernation is told from a refused call by two clocks: the
+  wall clock runs on during the sleep and the monotonic one stands still.
 - Monitor off and on requests run one at a time, and the last one asked for
   wins. A wake that comes while the screensaver is still closing cancels the
   off.

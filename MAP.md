@@ -13,8 +13,10 @@ grep it). This file says what each file is for and where to go for a kind of cha
 | Switching a stage on or off | `Service.qml` (`setStageEnabled`, `setGatedStage`) | `tests/service.test.js` |
 | How a config write lands, writes close together | `Service.qml` (`mutateIdleConfig`, `readShellConfigNow`, `pendingWrites`, `pendingSettleTimer`, `retryPendingWrite`, `applyShellConfigText`), `IdleModel.js` (`entryChanges`, `entryInEffect`, `pendingAfterLoad`) | `tests/idle-model.test.js`, `tests/service.test.js` |
 | Config keys and their defaults | `Service.qml` (`default*Seconds`), `IdleModel.js` (`STAGE_KEYS`, `mergedStageConfig`) | README "Configuration" |
-| Monitor standby and wake (DPMS) | `Service.qml` (`standbyDisplays`, `wakeDisplays`, `requestDisplays`, `displaysStepDone`) | `tests/service.test.js`, README "Technical notes" |
+| Monitor standby and wake (DPMS) | `Service.qml` (`standbyDisplays`, `wakeDisplays`, `requestDisplays`, `displaysStepDone`, `standbyOffCommand`, `handleStandbyUnconfirmed`) | `tests/service.test.js`, README "Technical notes" |
 | Lock confirmation and its retries | `Service.qml` (`lockCommand`, `lockedCheck`, `lockSystem`, `handleLockExit`, `lockRetryTimer`, `lockRetrySeconds`) | `tests/service.test.js`, README "Lock" |
+| Suspend and hibernate, a refused call and its retries | `Service.qml` (`sleepSystem`, `handleSleepExit`, `sleptSinceCall`, `retrySleep`, `sleepRetrySeconds`) | `tests/service.test.js`, README "Suspend" and "Technical notes" |
+| Screensaver launch and its retries | `Service.qml` (`screensaverLaunchCommand`, `handleScreensaverLaunchExit`, `retryScreensaver`, `stageRetrySeconds`) | `tests/service.test.js`, README "Screensaver" |
 | Commands the service runs, their time limits, own-action grace | `Service.qml` (`runProcess`, `helperSeconds`, `helperSupervisor`, `processExited`, `ownActionRunning`, `ownActionTimer`) | `tests/service.test.js`, README "Technical notes" |
 | An IPC call | `Service.qml` (`IpcHandler`, target `idle`) | README "IPC" |
 | The schedule at the top of the panel | `IdleSchedule.qml` | |

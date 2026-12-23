@@ -3,34 +3,36 @@
 Current state only. The next session starts here. History: `docs/history/status-journal.md`.
 Budget 15 KB.
 
-## Where things stand, 2026-12-05
+## Where things stand, 2026-12-23
 
 | Thing | State |
 |---|---|
 | Released | 1.6.0 (`8be2ffe`), verified on the marketplace (#12622, approved 2026-10-26) |
 | In review | 1.6.2 (tag `v1.6.2`), `[Verify]` #15657 retargeted on 2026-12-04 after the reviewer's finding on 1.6.1 (a second settings change undid the first). Push nothing until it is approved |
 | `main` on GitHub | 1.6.2, tag `v1.6.2` |
-| Branch `fix/fresh-entry-and-lock-confirm` | 1.6.3, local, not merged or pushed: the two Medium findings of the marketplace review of 1.6.2 (writes over a CLI change, lock marked done before it is confirmed). Node tests only |
+| Branch `fix/fresh-entry-and-lock-confirm` | 1.6.3, local, not merged or pushed: the two Medium findings of the marketplace review of 1.6.2 (writes over a CLI change, lock marked done before it is confirmed) and the same defect in standby, suspend, hibernate and screensaver. Node tests only (76) |
 | Installed copy | 1.6.0 plus the 1.6.1 working files (`AccentSwitch.qml`, `Panel.qml`) copied in; `omarchy plugin update` after approval |
 | Not checked live | 1.6.2 ran only in the headless service tests (44) and the review reproductions. The screen was locked during the release, so the shell was not restarted. Live check steps: two quick IPC timeout writes on stages that are off, both must reach `shell.json` |
 
 ## Pending
 
-1. Same pattern as the lock finding, not fixed yet (a stage marked done before its helper confirmed):
-   standby sets `standbyFiredThisAway` and `standbyActive` before the DPMS off and ignores the step's
-   exit; suspend and hibernate end the away state before the logind call, so a refused call (block
-   inhibitor) is never tried again during that absence and leaves the monitors on (`wakeDisplays`
-   runs first); the screensaver launch sets `screensaverStartedThisCycle` and is not retried after a
-   failure. A sleep retry must not run after a real suspend and resume (exit 124 after a resume).
-2. No real hibernate or suspend-then-hibernate tested yet: it writes RAM to the swapfile on the NVMe,
+1. No real hibernate or suspend-then-hibernate tested yet: it writes RAM to the swapfile on the NVMe,
    only with Kike's go-ahead after closing what is open. A short delay needs a root drop-in
    (`HibernateDelaySec=`). The logind command branch was checked dry.
-3. Check what logind does when another program holds a sleep lock: the suspend call is
+2. Check what logind does when another program holds a sleep lock: the suspend call is
    interactive and polkit allows ignoring a lock with an admin password, so it may prompt
-   instead of being refused. The README claim was removed until this is tested (needs a real
+   instead of being refused, once per try (up to four in an absence). The README claim was removed until this is tested (needs a real
    suspend; mind the short-suspend NVMe issue).
-4. `IdleModel.timespanSeconds` does not know `month`, `y` or `infinity`; such a `HibernateDelaySec`
+3. `IdleModel.timespanSeconds` does not know `month`, `y` or `infinity`; such a `HibernateDelaySec`
    shows as the 2 h default.
+4. Live check of the 1.6.3 confirmations, none done yet. Log lines to look for, with Kike's go-ahead:
+   - Standby: `standby-confirmed` after the monitors go dark, no `standby-unconfirmed`
+   - Suspend: `suspend-confirmed`, and no `suspend-retry-scheduled` after the resume
+   - Suspend with a block inhibitor held: `suspend-refused`, monitors dark again, `suspend-retry-scheduled: 1 in 60 s`
+   - Screensaver: no `screensaver-unconfirmed` on a normal start
+5. Omarchy 4.6 without `feat/native-screensaver-46`: the native launcher runs until dismissed, so the
+   30 s helper limit kills it (as in 1.6.2) and 1.6.3 starts it again, up to three times. That branch
+   lifts the limit and touches the same functions.
 
 ## Standing facts
 
@@ -39,6 +41,13 @@ Budget 15 KB.
 - Only the keyboard wakes the PC from suspend (kernel USB wakeup, udev rule), not the plugin.
 
 ## Done
+
+- **2026-12-23.** 1.6.3, same branch: standby, suspend, hibernate and screensaver count as done only when
+  confirmed (decision "Every stage is done only when its helper confirms it"). Standby reads the monitors
+  off (`standbyOffCommand`) and is tried again after 5, 15 and 30 s; a refused suspend or hibernate keeps the
+  away state, confirms the lock, lets standby fire again and is tried again after 1, 5 and 15 min, never
+  after a real sleep (`sleptSinceCall`); a screensaver that did not start is tried again after 5, 15 and
+  30 s. 76 node tests pass.
 
 - **2026-12-05.** 1.6.3 on branch `fix/fresh-entry-and-lock-confirm` (marketplace review of 1.6.2, two Medium
   findings, both reproduced on main): every config write and retry reads `shell.json` synchronously
