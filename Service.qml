@@ -179,6 +179,9 @@ Item {
   property int lockRetries: 0
   readonly property var lockRetrySeconds: [5, 15, 30]
   property bool lockConfirmedThisAway: false
+  // The cycle ended with a lock that was never confirmed, and its switch or
+  // time changed since: lockTimer takes it up again at its time.
+  property bool lockRestarted: false
   // The attempt a stage has open, by stage ("screensaver", "lock", "standby"):
   // the absence it belongs to and both clocks at its start (beginAttempt). A
   // helper's exit and a retry timer count only while it is there and valid
@@ -374,6 +377,7 @@ Item {
     }
     // A launch by hand still in flight is not made again in the other mode.
     if (stages.indexOf("screensaver") >= 0) root.screensaverByHand = false
+    if (stages.indexOf("lock") >= 0) root.lockRestarted = false
   }
 
   function retryTimer(stage) {
@@ -403,39 +407,45 @@ Item {
     standbyDisplays("standby-retry")
   }
 
-  // A stage switched off or on during an absence. Off, its retry ends and it
-  // counts as not fired, so on again it starts over from awaySince.
-  function screensaverSwitched() {
-    if (root.screensaverEnabled || !screensaverRetryTimer.running) return
-    cancelRetries(["screensaver"])
-    root.screensaverStartedThisCycle = false
+  // A stage's switch changed. Off, its attempt ends and it counts as not
+  // started, so on again it starts over at its time, counted from awaySince.
+  function stageSwitched(stage) {
+    var on = stage === "screensaver" ? root.screensaverEnabled : stage === "lock" ? root.lockEnabled : root[stage + "Armed"]
+    // The lock is also restarted by going on: its cycle runs once per absence.
+    if (!on || stage === "lock") restartStage(stage)
   }
 
-  // The lock cycle does not start twice in an absence, so a lock that was
-  // never confirmed is taken up again by its retry timer.
-  function lockSwitched() {
-    if (!root.lockEnabled) {
-      cancelRetries(["lock"])
+  // A stage's time changed. An attempt that was not confirmed and is not due
+  // any more by the new time ends too, and the stage starts over at that time.
+  // Still due, its retries go on.
+  function stageRetimed(stage) {
+    if (!root.away || root.awaySince + stageTimeout(stage) * 1000 <= Date.now()) return
+    if (stage === "standby" && (root.standbyActive || !root.attempts.standby)) return
+    restartStage(stage)
+  }
+
+  // Forgets the stage's attempt, a helper in flight included, and its used
+  // retries. syncMonitors, which follows every call, schedules it again if it
+  // is on.
+  function restartStage(stage) {
+    if (stage === "suspend" || stage === "hibernate") {
+      root[stage + "FiredThisAway"] = false
+      if (root.sleepRetryStage !== stage || !sleepRetryTimer.running) return
+      cancelRetries(["sleep"])
+      root.sleepCallAt = 0
       return
     }
-    if (!root.away || !root.cycleDoneThisAway || root.lockConfirmedThisAway || root.sleepRunning) return
-    root.lockRetries = 0
-    beginAttempt("lock")
-    scheduleLockRetry()
-  }
-
-  function standbySwitched() {
-    if (root.standbyArmed) return
-    cancelRetries(["standby"])
-    root.standbyFiredThisAway = false
-  }
-
-  function sleepStageSwitched(label) {
-    if (root[label + "Armed"]) return
-    root[label + "FiredThisAway"] = false
-    if (root.sleepRetryStage !== label || !sleepRetryTimer.running) return
-    cancelRetries(["sleep"])
-    root.sleepCallAt = 0
+    var open = screensaverRetryTimer.running
+    cancelRetries([stage])
+    if (stage === "screensaver") {
+      if (open) root.screensaverStartedThisCycle = false
+    } else if (stage === "standby") {
+      root.standbyFiredThisAway = false
+    } else {
+      // Under a sleep call handleSleepExit takes the lock up.
+      root.lockRetries = 0
+      root.lockRestarted = root.lockEnabled && root.away && root.cycleDoneThisAway && !root.lockConfirmedThisAway && !root.sleepRunning
+    }
   }
 
   // ------------------------------------------------------ screensaver/lock
@@ -645,7 +655,7 @@ Item {
     if (exitCode === 0) {
       logEvent("lock-confirmed")
       root.lockRetries = 0
-      root.lockConfirmedThisAway = attemptOpen("lock")
+      root.lockConfirmedThisAway = root.lockRestarted || attemptOpen("lock")
       cancelRetries(["lock"])
       return
     }
@@ -693,10 +703,11 @@ Item {
   // either changes during the cycle, so turning lock on keeps the deadline it
   // would have had. One already past fires on the next tick. Without a cycle
   // (the user is here, the normal case for a panel change) it does nothing.
+  // The lock also has a time without a cycle: lockRestarted.
   function scheduleCycleStages() {
-    if (!root.idledThisCycle) return
-    scheduleAwayStage(screensaverTimer, root.screensaverEnabled && !root.screensaverStartedThisCycle, root.screensaverTimeoutSeconds)
-    scheduleAwayStage(lockTimer, root.lockEnabled, root.lockTimeoutSeconds)
+    if (root.idledThisCycle)
+      scheduleAwayStage(screensaverTimer, root.screensaverEnabled && !root.screensaverStartedThisCycle, root.screensaverTimeoutSeconds)
+    if (root.idledThisCycle || root.lockRestarted) scheduleAwayStage(lockTimer, root.lockEnabled, root.lockTimeoutSeconds)
   }
 
   function cancelIdleCycle(reason) {
@@ -1850,32 +1861,47 @@ Item {
   // leave nothing armed to wake them: bring them back first.
   onStandbyArmedChanged: {
     if (!standbyArmed) wakeDisplays("standby-disarmed")
-    standbySwitched()
+    stageSwitched("standby")
     syncMonitors()
   }
-  onStandbyTimeoutSecondsChanged: syncMonitors()
+  onStandbyTimeoutSecondsChanged: {
+    stageRetimed("standby")
+    syncMonitors()
+  }
   onSuspendArmedChanged: {
-    sleepStageSwitched("suspend")
+    stageSwitched("suspend")
     syncMonitors()
   }
-  onSuspendTimeoutSecondsChanged: syncMonitors()
+  onSuspendTimeoutSecondsChanged: {
+    stageRetimed("suspend")
+    syncMonitors()
+  }
   onHibernateArmedChanged: {
-    sleepStageSwitched("hibernate")
+    stageSwitched("hibernate")
     syncMonitors()
   }
-  onHibernateTimeoutSecondsChanged: syncMonitors()
+  onHibernateTimeoutSecondsChanged: {
+    stageRetimed("hibernate")
+    syncMonitors()
+  }
   // Screensaver and lock changes that leave the first deadline where it was
   // re-arm nothing, but a running cycle reschedules them (scheduleCycleStages).
   onScreensaverEnabledChanged: {
-    screensaverSwitched()
+    stageSwitched("screensaver")
     syncMonitors()
   }
-  onScreensaverTimeoutSecondsChanged: syncMonitors()
+  onScreensaverTimeoutSecondsChanged: {
+    stageRetimed("screensaver")
+    syncMonitors()
+  }
   onLockEnabledChanged: {
-    lockSwitched()
+    stageSwitched("lock")
     syncMonitors()
   }
-  onLockTimeoutSecondsChanged: syncMonitors()
+  onLockTimeoutSecondsChanged: {
+    stageRetimed("lock")
+    syncMonitors()
+  }
 
   Timer {
     id: orderNoteTimer
@@ -1906,7 +1932,11 @@ Item {
     id: lockTimer
     repeat: false
     onTriggered: {
-      if (!root.cycleEnabled || !root.lockEnabled || !root.idledThisCycle) return
+      if (!root.cycleEnabled || !root.lockEnabled || !(root.idledThisCycle || root.lockRestarted)) return
+      if (root.lockRestarted) {
+        root.lockSystem("lock-retry")
+        return
+      }
       // Native: a deadline inside the launch grace does not lock a user who
       // is already back (stock Omarchy 4.6, a87ab405c).
       if (root.nativeScreensaver && root.screensaverStartedThisCycle && screensaverLaunchGraceTimer.running && !root.cycleIdle)

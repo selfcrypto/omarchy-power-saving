@@ -1468,7 +1468,7 @@ test("a stage switched off and on again during the absence starts over", { skip 
         off[stage + "Enabled"] = false
         config(settings(off))
         config(settings({ suspendEnabled: true }))
-        out[stage] = { lock: lockRetryTimer, standby: standbyAwayTimer, suspend: suspendAwayTimer }[stage].running
+        out[stage] = { lock: lockTimer, standby: standbyAwayTimer, suspend: suspendAwayTimer }[stage].running
       }
       userReturned("activity")
       standbyOnProcess.running = false
@@ -1746,4 +1746,180 @@ test("a second screensaver switch while the first is being written is written af
   `)
   const off = ["omarchy-toggle", "screensaver-off", "on"], on = ["omarchy-toggle", "screensaver-off", "off"]
   assert.deepStrictEqual(r, { first: off, inFlight: off, second: on, running: true, on: true, ended: true })
+})
+
+test("re-enabling a failed lock respects its new future deadline", { skip }, () => {
+  const r = run(`
+    config({ screensaver: 100, lock: 200, lockEnabled: true })
+    noteIdle(400)
+    cycleMonitor.isIdle = true
+    watchMonitor.isIdle = true
+    lockSystem("lock-timeout")
+    lockProcess.running = false
+    handleLockExit(4)
+    config({ screensaver: 100, lock: 1200, lockEnabled: false })
+    config({ screensaver: 100, lock: 1200, lockEnabled: true })
+    after(5600, function() {
+      result("lockingBeforeDeadline", lockProcess.running)
+      result("away", away)
+      result("due", Math.round((awaySince + 1200000 - Date.now() - lockTimer.interval) / 1000))
+      result("scheduled", lockTimer.running)
+      done()
+    })
+  `)
+  assert.strictEqual(r.away, true)
+  assert.strictEqual(r.lockingBeforeDeadline, false)
+  assert.strictEqual(r.scheduled, true)
+  assert.ok(Math.abs(r.due + 5.6) <= 1.5, "counted from awaySince, less the 5.6 s waited: " + r.due)
+})
+
+// One stage due at 390 s with the user away for 400 s, the others hours off.
+// `starts`: the timer each stage starts from, counted from awaySince.
+const restarts = lifecycle + `
+  var starts = { screensaver: screensaverTimer, native: screensaverTimer, lock: lockTimer, standby: standbyAwayTimer,
+    suspend: suspendAwayTimer, hibernate: hibernateAwayTimer }
+  var processes = { screensaver: screensaverProcess, native: screensaverProcess, lock: lockProcess, standby: standbyOffProcess,
+    suspend: suspendProcess, hibernate: hibernateProcess }
+  function stageSettings(stage, changes) {
+    var out = { screensaver: 9000, lock: 9000, lockEnabled: true, standby: 9000, standbyEnabled: true, suspend: 9000, hibernate: 9000 }
+    out[stage === "hibernate" ? "hibernateEnabled" : "suspendEnabled"] = true
+    out[stage === "native" ? "screensaver" : stage] = 390
+    return Object.assign(out, changes)
+  }
+  function secondsLeft(timer) { return timer.running ? Math.round(timer.interval / 1000) : -1 }
+  function begin(stage) {
+    canHibernate = true
+    if (stage === "native") applyScreensaverMode(true)
+    config(stageSettings(stage, {}))
+    noteIdle(400)
+    cycleMonitor.isIdle = true
+    watchMonitor.isIdle = true
+    if (["screensaver", "native", "lock"].indexOf(stage) >= 0) startIdleCycle()
+    if (!processes[stage].running) stages[stage].start()
+  }
+  function settle() {
+    if (lockProcess.running) endProcess(lockProcess, 0, handleLockExit)
+    ownActionTimer.stop()
+  }
+  function toggle(stage, changes) {
+    if (stages[stage] === stages.screensaver) {
+      applyScreensaverOff(true, "test")
+      config(stageSettings(stage, changes))
+      applyScreensaverOff(false, "test")
+      return
+    }
+    var off = Object.assign({}, changes)
+    off[stage + "Enabled"] = false
+    config(stageSettings(stage, off))
+    config(stageSettings(stage, changes))
+  }
+`
+for (const stage of ["lock", "standby", "suspend", "hibernate"]) {
+  const key = stage === "native" ? "screensaver" : stage
+  for (const state of ["retry pending", "helper in flight"])
+    for (const change of ["switched off and on", "retimed"])
+      test("restart matrix: " + stage + ", " + state + ", " + change + " with a later time", { skip }, () => {
+        const r = run(restarts + `
+          var stage = "${stage}"
+          begin(stage)
+          ${state === "retry pending" ? "stages[stage].fail(); settle()" : ""}
+          var later = { ${key}: 1200 }
+          ${change === "retimed" ? "config(stageSettings(stage, later))" : "toggle(stage, later)"}
+          ${state === "retry pending" ? "" : "stages[stage].fail(); settle()"}
+          // Switching standby off asked for the monitors back.
+          if (standbyOnProcess.running) endProcess(standbyOnProcess, 0, displaysStepDone)
+          result("away", away)
+          result("retry", stages[stage].timer.running)
+          result("left", secondsLeft(starts[stage]))
+          // A time that is past again fires on the next tick.
+          ownActionTimer.stop()
+          config(stageSettings(stage, { ${key}: 390 }))
+          after(200, function() {
+            result("started", processes[stage].running)
+            done()
+          })
+        `)
+        assert.deepStrictEqual({ away: r.away, retry: r.retry, started: r.started }, { away: true, retry: false, started: true })
+        assert.ok(r.left >= 798 && r.left <= 801, "due at 1200 s idle, 800 s from now: " + r.left)
+      })
+
+  test("restart matrix: " + stage + ", retry pending, retimed to a time already past, keeps its retry", { skip }, () => {
+    const r = run(restarts + `
+      var stage = "${stage}"
+      begin(stage)
+      stages[stage].fail()
+      settle()
+      config(stageSettings(stage, { ${key}: 380 }))
+      result("retry", stages[stage].timer.running)
+      result("start", starts[stage].running)
+      done()
+    `)
+    assert.deepStrictEqual(r, { retry: true, start: false })
+  })
+
+  test("restart matrix: " + stage + ", retries used up, switched off and on gets all of them again", { skip }, () => {
+    const r = run(restarts + `
+      var stage = "${stage}"
+      var retry = { screensaver: retryScreensaver, native: retryScreensaver, lock: retryLock, standby: retryStandby,
+        suspend: retrySleep, hibernate: retrySleep }[stage]
+      function failOnce() {
+        if (stage === "standby" && displaysStep === "on") endProcess(standbyOnProcess, 0, displaysStepDone)
+        if (stage === "standby" && displaysStep === "cleanup") endProcess(standbyOffProcess, 0, displaysStepDone)
+        stages[stage].fail()
+        settle()
+      }
+      // The retries that follow a failure, until the stage gives up.
+      function useUp() {
+        var n = 0
+        failOnce()
+        while (stages[stage].timer.running && n < 9) {
+          stages[stage].timer.stop()
+          retry()
+          if (!processes[stage].running) { result("skippedRetry", n); break }
+          failOnce()
+          n++
+        }
+        return n
+      }
+      begin(stage)
+      result("first", useUp())
+      toggle(stage, {})
+      if (standbyOnProcess.running) endProcess(standbyOnProcess, 0, displaysStepDone)
+      after(200, function() {
+        result("started", processes[stage].running)
+        result("second", useUp())
+        result("away", away)
+        done()
+      })
+    `)
+    assert.deepStrictEqual(r, { first: 3, started: true, second: 3, away: true })
+  })
+}
+
+test("a lock taken up again is not due before its time when the first one is still running", { skip }, () => {
+  const r = run(restarts + `
+    begin("lock")
+    toggle("lock", { lock: 1200 })
+    endProcess(lockProcess, 0, handleLockExit)
+    result("confirmed", lockConfirmedThisAway)
+    toggle("lock", { lock: 390 })
+    ownActionTimer.stop()
+    after(200, function() {
+      result("again", lockProcess.running)
+      done()
+    })
+  `)
+  assert.deepStrictEqual(r, { confirmed: true, again: false })
+})
+
+test("a confirmed standby is not repeated when its time changes", { skip }, () => {
+  const r = run(restarts + `
+    begin("standby")
+    endProcess(standbyOffProcess, 0, displaysStepDone)
+    result("active", standbyActive)
+    config(stageSettings("standby", { standby: 1200 }))
+    result("scheduled", standbyAwayTimer.running)
+    done()
+  `)
+  assert.deepStrictEqual(r, { active: true, scheduled: false })
 })
