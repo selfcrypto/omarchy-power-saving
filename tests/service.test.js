@@ -438,6 +438,65 @@ test("standby, wake and standby again during the cleanup end with the monitors o
   assert.deepStrictEqual(r, { onRan: false, commands: ["off"], onDuringOff: false, onAfterOff: true })
 })
 
+// Finding 2 of the Codex review of 1.6.3: the IPC standby waits 500 ms for the key release.
+const newerWakes = { "wake": `ipc.wake()`, "Stay Awake": `ipc.disable()`, "standby stage off": `ipc.stage("standby", "off")` }
+for (const [name, request] of Object.entries(newerWakes)) test("an IPC standby still waiting is dropped by a newer request: " + name, { skip }, () => {
+  const r = run(`
+    config({ standbyEnabled: true })
+    ipc.standby()
+    ${request}
+    // Stay Awake asks twice, once for the standby stage going off.
+    while (displaysStep === "on") {
+      standbyOnProcess.running = false
+      displaysStepDone(0)
+    }
+    after(650, function() {
+      result("wanted", displaysWanted)
+      result("step", displaysStep)
+      done()
+    })
+  `)
+  assert.deepStrictEqual(r, { wanted: "on", step: "" })
+})
+
+// The key press and release of the keybind itself, or the screensaver that key closed.
+const keybindInput = {
+  "activity while away": `noteIdle(600); ipc.standby(); handleActivity("watch")`,
+  "activity seen by standby": `ipc.standby(); handleActivity("standby")`,
+  "screensaver dismissed": `noteIdle(600); setScreensaverWindow("a1", true); ipc.standby(); handleScreensaverWindowClosed("a1")`
+}
+for (const [name, input] of Object.entries(keybindInput)) test("an IPC standby still waiting goes on after input: " + name, { skip }, () => {
+  const r = run(`
+    config({ standbyEnabled: true, standby: 6000 })
+    ${input}
+    result("woken", displaysWanted)
+    standbyOnProcess.running = false
+    displaysStepDone(0)
+    after(650, function() {
+      result("wanted", displaysWanted)
+      result("step", displaysStep)
+      done()
+    })
+  `)
+  assert.deepStrictEqual(r, { woken: "on", wanted: "off", step: "cleanup" })
+})
+
+test("an IPC standby after a wake switches the monitors off", { skip }, () => {
+  const r = run(`
+    ipc.standby()
+    ipc.wake()
+    ipc.standby()
+    standbyOnProcess.running = false
+    displaysStepDone(0)
+    result("early", displaysWanted)
+    after(650, function() {
+      result("wanted", displaysWanted)
+      done()
+    })
+  `)
+  assert.deepStrictEqual(r, { early: "on", wanted: "off" })
+})
+
 // Finding 5 of the Codex review: a helper that never returns.
 test("every helper runs under its time limit", { skip }, () => {
   const r = run(`

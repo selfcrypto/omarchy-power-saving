@@ -272,3 +272,8 @@ Stay Awake does not close the screensaver in either mode ("Cancelling the idle c
 **Why.** Codex review of 1.6.3 (Medium, also in 1.6.2): with screensaver and lock off and standby at 10 min, a lock of 15 min switched on over IPC at 10 min waited the new monitor's whole 15 min instead of 5. A new lock time during such an absence did the same.
 **Not changed.** Switching off the only cycle stage still ends the absence, so on again counts from that moment.
 **Alternative rejected.** Calling `startIdleCycle`: it takes the first stage as due now. Starting the cycle whenever an absence starts: changes every absence for a case that only a settings change reaches.
+
+## 2026-12-23 · A wake that was asked for drops an IPC standby still waiting
+**Decision.** Extends "DPMS steps run one at a time, the last request wins" to the 500 ms an IPC standby waits for the key release (`ipcStandbyTimer`). `wakeDisplays` stops that timer for the IPC wake, Stay Awake going on, the standby stage going off and a suspend or hibernate call. A wake from input (`byInput`: `userReturned`, `handleActivity`) does not.
+**Why.** Codex review of 1.6.3 (Medium, also in 1.6.2): `idle standby` followed within 500 ms by `idle wake` or `idle disable` switched the monitors off after the newer request.
+**Alternative rejected.** Stopping the timer on every wake: the press and release of the standby keybind, or the screensaver that key closes, read as the user back and would drop the standby just asked for.

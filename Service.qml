@@ -993,7 +993,7 @@ Item {
     endAway(reason)
     // Hyprland wakes the monitors on input by itself, but a return seen any
     // other way would leave them dark.
-    wakeDisplays(reason)
+    wakeDisplays(reason, true)
   }
 
   function handleInput(reason) {
@@ -1016,7 +1016,7 @@ Item {
     // Not away: a screensaver started by hand, or monitors switched off from
     // the panel.
     if (source === "watch") stopScreensaver("activity")
-    else if (source === "standby") wakeDisplays("activity")
+    else if (source === "standby") wakeDisplays("activity", true)
   }
 
   function handleIdleChanged() {
@@ -1118,7 +1118,11 @@ Item {
     requestDisplays("off")
   }
 
-  function wakeDisplays(reason) {
+  // A wake that was asked for also drops an IPC standby still waiting for its
+  // key release. One from input (byInput) does not: that input can be the
+  // keybind itself.
+  function wakeDisplays(reason, byInput) {
+    if (!byInput) ipcStandbyTimer.stop()
     root.standbyActive = false
     cancelRetries(["standby"])
     logEvent("standby", "displays on (" + (reason || "requested") + ")")
@@ -1265,7 +1269,6 @@ Item {
     // Nothing from before the call may lock, darken or suspend after the
     // resume. After a refusal handleSleepExit starts the lock again.
     cancelRetries(root.retryStages)
-    ipcStandbyTimer.stop()
     // The session is being locked: no new cycle on top.
     root.cycleDoneThisAway = root.away
     standbyAwayTimer.stop()
