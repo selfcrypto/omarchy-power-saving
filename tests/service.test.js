@@ -755,3 +755,121 @@ test("a suspend asked for by hand is not tried again when refused", { skip }, ()
   `)
   assert.deepStrictEqual(r, { retry: false, callAt: 0 })
 })
+
+function screensaverAttempt(code) {
+  return `
+    function endLaunch(code) { screensaverProcess.running = false; handleScreensaverLaunchExit(code) }
+    config({ screensaver: 150, lock: 900, lockEnabled: true })
+    cycleMonitor.isIdle = true
+    noteIdle(150)
+    startIdleCycle()
+    result("launched", screensaverProcess.running)
+    endLaunch(${code})
+  `
+}
+
+for (const code of [4, 124]) test("a screensaver launch that did not take (exit " + code + ") is tried again", { skip }, () => {
+  const r = run(screensaverAttempt(code) + `
+    result("retryInterval", screensaverRetryTimer.running ? screensaverRetryTimer.interval : 0)
+    screensaverRetryTimer.interval = 50
+    screensaverRetryTimer.restart()
+    after(300, function() {
+      result("retrying", screensaverProcess.running)
+      endLaunch(0)
+      result("retryAfterConfirm", screensaverRetryTimer.running)
+      result("lockTimer", lockTimer.running)
+      done()
+    })
+  `)
+  assert.deepStrictEqual(r, { launched: true, retryInterval: 5000, retrying: true, retryAfterConfirm: false, lockTimer: true })
+})
+
+test("the screensaver retries end after three, on activity, the user's return, the lock and standby", { skip }, () => {
+  const r = run(screensaverAttempt(4) + `
+    var intervals = [screensaverRetryTimer.interval]
+    for (var i = 0; i < 3; i++) {
+      screensaverRetryTimer.stop()
+      retryScreensaver()
+      endLaunch(4)
+      intervals.push(screensaverRetryTimer.running ? screensaverRetryTimer.interval : 0)
+    }
+    result("intervals", intervals)
+    result("started", screensaverStartedThisCycle)
+    var ended = []
+    var ways = [function() { userReturned("activity") }, function() { lockSystem("lock-timeout") }, function() { standbyDisplays("test") }]
+    for (var w = 0; w < ways.length; w++) {
+      endAway("test")
+      endIdleCycle()
+      noteIdle(150)
+      startIdleCycle()
+      endLaunch(4)
+      ended.push(screensaverRetryTimer.running)
+      ways[w]()
+      ended.push(screensaverRetryTimer.running)
+    }
+    result("ended", ended)
+    endAway("test")
+    endIdleCycle()
+    noteIdle(150)
+    startIdleCycle()
+    endLaunch(4)
+    cycleMonitor.isIdle = false
+    retryScreensaver()
+    result("onActivity", screensaverProcess.running)
+    done()
+  `)
+  assert.deepStrictEqual(r.intervals, [5000, 15000, 30000, 0])
+  assert.strictEqual(r.started, false)
+  assert.deepStrictEqual(r.ended, [true, false, true, false, true, false])
+  assert.strictEqual(r.onActivity, false)
+})
+
+test("a screensaver on screen, skipped or started by hand is not launched again", { skip }, () => {
+  const r = run(screensaverAttempt(3) + `
+    result("skipped", screensaverRetryTimer.running)
+    launchScreensaver()
+    setScreensaverWindow("a1", true)
+    endLaunch(124)
+    result("shown", screensaverRetryTimer.running)
+    endAway("test")
+    endIdleCycle()
+    startScreensaver("ipc")
+    endLaunch(4)
+    result("byHand", screensaverRetryTimer.running)
+    done()
+  `)
+  assert.deepStrictEqual(r, { launched: true, skipped: false, shown: false, byHand: false })
+})
+
+// The launch helper itself in bash, with fakes for what it calls.
+test("the screensaver launch confirms a window or a lock, and reports a launcher that did nothing", { skip }, () => {
+  const fs = require("node:fs"), os = require("node:os"), path = require("node:path")
+  const { spawnSync } = require("node:child_process")
+  const command = run(`result("command", screensaverLaunchCommand); done()`).command
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "power-saving-launch-"))
+  const attempt = (locked, launcherExit, clients, native) => {
+    const fake = (name, body) => fs.writeFileSync(path.join(dir, name), "#!/bin/sh\n" + body + "\n", { mode: 0o755 })
+    fake("omarchy-shell", "echo " + locked)
+    fake("omarchy-launch-screensaver", "touch " + dir + "/launched; exit " + launcherExit)
+    fake("hyprctl", "echo '" + clients + "'")
+    fs.mkdirSync(path.join(dir, "native"), { recursive: true })
+    fs.writeFileSync(path.join(dir, "native", "omarchy-screensaver"), "", { mode: 0o755 })
+    fs.rmSync(path.join(dir, "launched"), { force: true })
+    const status = spawnSync("bash", ["-c", command.replaceAll("/sys/class/drm", dir + "/drm")
+      .replaceAll("/usr/lib/omarchy-screensaver", dir + (native ? "/native" : "/none"))],
+      { env: { PATH: dir + ":" + process.env.PATH } }).status
+    return [status, fs.existsSync(path.join(dir, "launched"))]
+  }
+  const shown = JSON.stringify([{ class: "org.omarchy.screensaver" }])
+  // Omarchy's lock and this service's cleanup stop a screensaver by these patterns.
+  assert.doesNotMatch(command, /org.omarchy.screensaver|\/usr\/lib\/omarchy-screensaver\/omarchy-screensaver|omarchy-screensaver$/)
+  try {
+    assert.deepStrictEqual(attempt("false", 0, shown), [0, true])
+    assert.deepStrictEqual(attempt("false", 0, "[]"), [4, true])
+    assert.deepStrictEqual(attempt("false", 1, shown), [4, true])
+    assert.deepStrictEqual(attempt("true", 0, "[]"), [0, false])
+    assert.deepStrictEqual(attempt("false", 0, "[]", true), [0, true])
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})

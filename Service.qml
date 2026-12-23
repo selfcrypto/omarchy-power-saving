@@ -162,7 +162,10 @@ Item {
   property bool screensaverOff: false
   property bool screensaverToggleLoaded: false
   property bool idledThisCycle: false
+  // Started, not confirmed: a launch that did not take is tried again by
+  // screensaverRetryTimer (handleScreensaverLaunchExit).
   property bool screensaverStartedThisCycle: false
+  property int screensaverRetries: 0
   // "Away": the stretch from the moment the user went idle (awaySince, epoch
   // ms, 0 when they are here) until they touch something again. See the away
   // section below.
@@ -301,12 +304,22 @@ Item {
   readonly property string displaysOnCheck: "on=0 seen=0; for c in /sys/class/drm/card*-*; do [[ -r $c/status && $(<$c/status) == connected ]] || continue; seen=1; [[ -r $c/dpms && $(<$c/dpms) != On ]] || on=1; done; ((seen && !on)) && exit 3"
   readonly property int screensaverSkippedExitCode: 3
 
+  // The cycle's launch: exit 0 is a screensaver on screen, or a session that
+  // is locked and needs none, 4 a launcher that failed or opened no window.
+  // Omarchy 4.6 has a native screensaver without windows, whose launcher runs
+  // until it is dismissed, so there its own exit code decides. The class and
+  // that path are written so that the pkill -f patterns that stop a
+  // screensaver do not match this helper.
+  readonly property string screensaverLaunchCommand: root.displaysOnCheck + "; " + root.lockedCheck + " && exit 0; "
+    + "omarchy-launch-screensaver || exit 4; native=/usr/lib/omarchy-screensaver; [[ -x $native/omarchy-screensaver ]] && exit 0; "
+    + "hyprctl clients -j | grep -q '\"[o]rg.omarchy.screensaver\"' || exit 4"
+
   function launchScreensaver() {
+    screensaverRetryTimer.stop()
     root.screensaverStartedThisCycle = true
     screensaverLaunchGraceTimer.restart()
     markOwnAction()
-    runProcess(screensaverProcess, "screensaver", root.displaysOnCheck
-      + "; [[ $(omarchy-shell lock isLocked 2>/dev/null) == \"true\" ]] || omarchy-launch-screensaver")
+    runProcess(screensaverProcess, "screensaver", root.screensaverLaunchCommand)
   }
 
   // The screensaver on request (panel, IPC), outside any idle cycle: "force"
@@ -319,11 +332,44 @@ Item {
     runProcess(screensaverProcess, "screensaver", root.displaysOnCheck + "; omarchy-launch-screensaver force")
   }
 
+  // The launch helper exited. Skipped on dark monitors is final. A failure or
+  // timeout without a window is tried again after stageRetrySeconds while the
+  // cycle runs and the stage stays on; one started by hand is not.
   function handleScreensaverLaunchExit(exitCode) {
-    if (exitCode !== root.screensaverSkippedExitCode) return
-    logEvent("screensaver-skip", "displays off")
-    screensaverLaunchGraceTimer.stop()
-    root.screensaverStartedThisCycle = false
+    if (exitCode === root.screensaverSkippedExitCode) {
+      logEvent("screensaver-skip", "displays off")
+      screensaverLaunchGraceTimer.stop()
+      root.screensaverStartedThisCycle = false
+      return
+    }
+    if (!root.idledThisCycle || !root.screensaverStartedThisCycle) return
+    if (exitCode === 0 || root.screensaverWindowCount > 0) {
+      root.screensaverRetries = 0
+      return
+    }
+    logEvent("screensaver-unconfirmed", "exitCode=" + exitCode)
+    if (!root.cycleEnabled || !root.screensaverEnabled) return
+    if (root.screensaverRetries >= root.stageRetrySeconds.length) {
+      logEvent("screensaver-failed", "not started after " + (root.screensaverRetries + 1) + " attempts")
+      root.screensaverStartedThisCycle = false
+      return
+    }
+    screensaverRetryTimer.interval = root.stageRetrySeconds[root.screensaverRetries] * 1000
+    root.screensaverRetries++
+    logEvent("screensaver-retry-scheduled", root.screensaverRetries + " in " + (screensaverRetryTimer.interval / 1000) + " s")
+    screensaverRetryTimer.restart()
+  }
+
+  // Not over a window that came up late, nor on a user who is active: the
+  // cycle monitor, unlike the watch monitor, stays active after any input.
+  function retryScreensaver() {
+    if (!root.cycleEnabled || !root.screensaverEnabled || !root.idledThisCycle) return
+    if (root.screensaverWindowCount > 0) return
+    if (!root.cycleIdle) {
+      logEvent("screensaver-retry-skip", "activity since the launch")
+      return
+    }
+    launchScreensaver()
   }
 
   // Ends the screensaver/lock cycle without treating it as activity: no
@@ -331,6 +377,7 @@ Item {
   // ignored because idledThisCycle is already false.
   function endIdleCycle() {
     screensaverTimer.stop()
+    screensaverRetryTimer.stop()
     lockTimer.stop()
     screensaverLaunchGraceTimer.stop()
     root.idledThisCycle = false
@@ -391,6 +438,7 @@ Item {
       + " lock=" + (root.lockEnabled ? root.lockTimeoutSeconds : "off"))
     root.idledThisCycle = true
     root.screensaverStartedThisCycle = false
+    root.screensaverRetries = 0
     // The tracked windows are kept: a screensaver started by hand may be up.
 
     if (root.screensaverEnabled && root.screensaverDelaySeconds === 0) launchScreensaver()
@@ -415,6 +463,7 @@ Item {
   function cancelIdleCycle(reason) {
     logEvent("idle-cycle-cancel", reason || "requested")
     screensaverTimer.stop()
+    screensaverRetryTimer.stop()
     lockTimer.stop()
     screensaverLaunchGraceTimer.stop()
 
@@ -764,6 +813,7 @@ Item {
     markOwnAction()
     var tracked = root.screensaverWindowCount
     screensaverLaunchGraceTimer.stop()
+    screensaverRetryTimer.stop()
     root.screensaverStartedThisCycle = false
     resetScreensaverWindows()
     logEvent("screensaver-stop", "standby (windows=" + tracked + ")")
@@ -1518,6 +1568,13 @@ Item {
     id: lockRetryTimer
     repeat: false
     onTriggered: if (root.away && root.cycleEnabled && root.lockEnabled) root.lockSystem("lock-retry")
+  }
+
+  // Interval set by handleScreensaverLaunchExit.
+  Timer {
+    id: screensaverRetryTimer
+    repeat: false
+    onTriggered: root.retryScreensaver()
   }
 
   // Interval set by handleStandbyUnconfirmed.
