@@ -171,6 +171,12 @@ Item {
   property bool screensaverToggleLoaded: false
   // The value to write once screensaverToggleWriter ends, null for none.
   property var pendingScreensaverOff: null
+  // For each flag file, what tells an old probe from a current one (probeFlag):
+  // `revision` moves with every request, every end of a write and every direct
+  // read, `probed` is the revision the running probe started at, `again` asks
+  // for another probe after it.
+  readonly property var screensaverFlag: ({ revision: 0, probed: 0, again: false })
+  readonly property var stayAwakeFlag: ({ revision: 0, probed: 0, again: false })
   property bool idledThisCycle: false
   // Started, not confirmed: a launch that did not take is tried again by
   // screensaverRetryTimer (handleScreensaverLaunchExit).
@@ -1511,8 +1517,15 @@ Item {
   // watcher has not delivered yet is in fileEntrySettings.
   function readShellConfigNow() {
     if (typeof shellConfigFile.waitForJob !== "function") return
-    shellConfigFile.reload()
+    reloadFile(shellConfigFile)
     shellConfigFile.waitForJob()
+  }
+
+  // A FileView's reload() does nothing while an earlier load runs, and that
+  // one may have read the file before the last change. So it ends first.
+  function reloadFile(view) {
+    if (typeof view.waitForJob === "function") view.waitForJob()
+    view.reload()
   }
 
   // First line of every public settings action: the settings as they are on
@@ -1520,16 +1533,51 @@ Item {
   function readSettingsNow() {
     readShellConfigNow()
     // Under its own writer the file still has the old value.
-    if (!screensaverToggleWriter.running) applyScreensaverOff(flagOnDisk(screensaverToggleFile), "toggle-file")
+    if (screensaverToggleWriter.running) return
+    root.screensaverFlag.revision++
+    applyScreensaverOff(flagOnDisk(screensaverToggleFile), "toggle-file")
   }
 
   function readStayAwakeNow() {
-    if (!stayAwakeStateWriter.running) applyStayAwake(flagOnDisk(stayAwakeStateFile), false, "state-file")
+    if (stayAwakeStateWriter.running) return
+    root.stayAwakeFlag.revision++
+    applyStayAwake(flagOnDisk(stayAwakeStateFile), false, "state-file")
+  }
+
+  // The flag probes answer later, so an answer can be older than a request.
+  // While a flag's writer runs the state is the one requested last and nothing
+  // read replaces it (applyScreensaverOff, applyStayAwake). After it, only a
+  // probe started since the last write ended counts (flagProbeCurrent).
+  function probeFlag(flag, probe) {
+    if (probe.running) {
+      // It may have read the file already.
+      flag.again = true
+      return
+    }
+    flag.again = false
+    flag.probed = flag.revision
+    probe.running = true
+  }
+
+  function flagProbeCurrent(flag) {
+    return flag.probed === flag.revision
+  }
+
+  function flagProbeEnded(flag, probe) {
+    if (flag.again) probeFlag(flag, probe)
+  }
+
+  function screensaverFlagProbed(off) {
+    if (flagProbeCurrent(root.screensaverFlag)) applyScreensaverOff(off, "toggle-file")
+  }
+
+  function stayAwakeFlagProbed(on) {
+    if (flagProbeCurrent(root.stayAwakeFlag)) applyStayAwake(on, false, "state-file")
   }
 
   // Omarchy's toggles are empty files: there is on.
   function flagOnDisk(view) {
-    view.reload()
+    reloadFile(view)
     view.waitForJob()
     return view.loaded
   }
@@ -1650,6 +1698,7 @@ Item {
 
   // A second change while the first is being written waits for it.
   function writeScreensaverToggle(off) {
+    root.screensaverFlag.revision++
     if (screensaverToggleWriter.running) {
       root.pendingScreensaverOff = off
       return
@@ -1659,6 +1708,7 @@ Item {
   }
 
   function screensaverToggleWritten() {
+    root.screensaverFlag.revision++
     var pending = root.pendingScreensaverOff
     root.pendingScreensaverOff = null
     if (pending === null) refreshScreensaverToggle()
@@ -1691,6 +1741,7 @@ Item {
   }
 
   function persistStayAwake(value) {
+    root.stayAwakeFlag.revision++
     var command = value
       ? "mkdir -p \"$HOME/.local/state/omarchy/indicators\" && touch \"$HOME/.local/state/omarchy/indicators/stay-awake\""
       : "rm -f \"$HOME/.local/state/omarchy/indicators/stay-awake\""
@@ -1705,8 +1756,18 @@ Item {
     stayAwakeStateWriter.running = true
   }
 
+  function stayAwakePersisted() {
+    root.stayAwakeFlag.revision++
+    if (root.hasPendingStayAwakePersist) {
+      root.hasPendingStayAwakePersist = false
+      persistStayAwake(root.pendingStayAwakePersist)
+      return
+    }
+    refreshStayAwakeState()
+  }
+
   function refreshStayAwakeState() {
-    if (!stayAwakeStateProbe.running) stayAwakeStateProbe.running = true
+    probeFlag(root.stayAwakeFlag, stayAwakeStateProbe)
   }
 
   function applyShellConfigText(text) {
@@ -1729,10 +1790,12 @@ Item {
   }
 
   function refreshScreensaverToggle() {
-    if (!screensaverToggleProbe.running) screensaverToggleProbe.running = true
+    probeFlag(root.screensaverFlag, screensaverToggleProbe)
   }
 
+  // The switch as read from its file. A request sets screensaverOff itself.
   function applyScreensaverOff(value, reason) {
+    if (screensaverToggleWriter.running) return
     var off = !!value
     var changed = !root.screensaverToggleLoaded || root.screensaverOff !== off
     root.screensaverOff = off
@@ -1740,7 +1803,9 @@ Item {
     if (changed) logEvent("screensaver-toggle", (off ? "off" : "on") + (reason ? " " + reason : ""))
   }
 
+  // `persist` is a request; without it the value was read from the file.
   function applyStayAwake(value, persist, reason) {
+    if (!persist && stayAwakeStateWriter.running) return root.stayAwake ? "disabled" : "enabled"
     var enabled = !!value
     var changed = !root.stayAwakeStateLoaded || root.stayAwake !== enabled
 
@@ -2145,23 +2210,17 @@ Item {
     id: stayAwakeStateProbe
     command: ["bash", "-c", "mkdir -p \"$HOME/.local/state/omarchy/indicators\"; if [[ -f $HOME/.local/state/omarchy/indicators/stay-awake ]]; then echo yes; else echo no; fi"]
     stdout: SplitParser {
-      onRead: function(line) { root.applyStayAwake(String(line).trim() === "yes", false, "state-file") }
+      onRead: function(line) { root.stayAwakeFlagProbed(String(line).trim() === "yes") }
     }
-    onExited: function() { stayAwakeStateDirWatcher.reload() }
+    onExited: function() {
+      stayAwakeStateDirWatcher.reload()
+      root.flagProbeEnded(root.stayAwakeFlag, stayAwakeStateProbe)
+    }
   }
 
   Process {
     id: stayAwakeStateWriter
-    onExited: function() {
-      if (root.hasPendingStayAwakePersist) {
-        var pending = root.pendingStayAwakePersist
-        root.hasPendingStayAwakePersist = false
-        root.persistStayAwake(pending)
-        return
-      }
-
-      root.refreshStayAwakeState()
-    }
+    onExited: function() { root.stayAwakePersisted() }
   }
 
   FileView {
@@ -2178,9 +2237,12 @@ Item {
     id: screensaverToggleProbe
     command: ["bash", "-c", "mkdir -p \"$HOME/.local/state/omarchy/toggles\"; if [[ -f $HOME/.local/state/omarchy/toggles/screensaver-off ]]; then echo yes; else echo no; fi"]
     stdout: SplitParser {
-      onRead: function(line) { root.applyScreensaverOff(String(line).trim() === "yes", "toggle-file") }
+      onRead: function(line) { root.screensaverFlagProbed(String(line).trim() === "yes") }
     }
-    onExited: function() { togglesDirWatcher.reload() }
+    onExited: function() {
+      togglesDirWatcher.reload()
+      root.flagProbeEnded(root.screensaverFlag, screensaverToggleProbe)
+    }
   }
 
   Process {
@@ -2209,7 +2271,7 @@ Item {
     printErrors: false
     onLoaded: root.applyShellConfigText(text())
     onLoadFailed: function(error) { root.applyShellConfigText("") }
-    onFileChanged: reload()
+    onFileChanged: root.reloadFile(shellConfigFile)
   }
 
   FileView {

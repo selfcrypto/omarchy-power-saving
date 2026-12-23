@@ -29,6 +29,9 @@
 //                writes that file through another FileView, delayMs late, and,
 //                like the real host, answers false when its copy already
 //                holds the entry (hostWrites counts the writes)
+//   realFlags    the screensaver and Stay Awake flags with Service.qml's own
+//                probes, writers and watchers, on files in the temp HOME.
+//                omarchy-toggle is a stand-in that waits 0.3 s before it writes
 //   timeoutMs    run time limit (default 8000)
 //   inspect(dir) called with the temp HOME before it is removed
 const fs = require("node:fs")
@@ -62,15 +65,17 @@ function serviceQml(body, options) {
   const handlers = block(source, "  onCycleEnabledChanged:", "  Timer {\n    id: orderNoteTimer")
   const flagFiles = { screensaverToggleFile: "screensaverOff", stayAwakeStateFile: "stayAwake" }
   const ipc = block(source, "  IpcHandler {", "\n  }\n").replace(/IpcHandler \{\n    target: "idle"/, "QtObject {\n    id: ipc") + "\n  }"
-  const realFileViews = options.realConfig ? ["shellConfigFile"] : []
-  const real = realFileViews.map(id => {
-    const m = source.match(new RegExp("^  FileView \\{\\n    id: " + id + "\\n[\\s\\S]*?^  }", "m"))
-    if (!m) throw new Error("Service.qml FileView not found: " + id)
+  const realFileViews = (options.realConfig ? ["shellConfigFile"] : [])
+    .concat(options.realFlags ? ["screensaverToggleFile", "stayAwakeStateFile", "togglesDirWatcher", "stayAwakeStateDirWatcher"] : [])
+  const realProcesses = options.realFlags ? ["screensaverToggleProbe", "screensaverToggleWriter", "stayAwakeStateProbe", "stayAwakeStateWriter"] : []
+  const real = realFileViews.map(id => ["FileView", id]).concat(realProcesses.map(id => ["Process", id])).map(([type, id]) => {
+    const m = source.match(new RegExp("^  " + type + " \\{\\n    id: " + id + "\\n[\\s\\S]*?^  }", "m"))
+    if (!m) throw new Error("Service.qml " + type + " not found: " + id)
     return m[0]
   })
-  const stubs = processes.map(id => `  QtObject { id: ${id}; property bool running: false; property var command: [] }`)
+  const stubs = processes.filter(id => realProcesses.indexOf(id) < 0).map(id => `  QtObject { id: ${id}; property bool running: false; property var command: [] }`)
     .concat(real)
-    .concat(Object.keys(flagFiles).map(id => `  QtObject { id: ${id}; property var exists: null; readonly property bool loaded: exists === null ? root.${flagFiles[id]} : exists; function reload() {} function waitForJob() { return true } }`))
+    .concat(Object.keys(flagFiles).filter(id => realFileViews.indexOf(id) < 0).map(id => `  QtObject { id: ${id}; property var exists: null; readonly property bool loaded: exists === null ? root.${flagFiles[id]} : exists; function reload() {} function waitForJob() { return true } }`))
     .concat(fileViews.filter(id => realFileViews.indexOf(id) < 0 && !flagFiles[id]).map(id => `  QtObject { id: ${id}; property int reloads: 0; function reload() { reloads++; root.stubReload("${id}") } function waitForJob() { root.stubWait("${id}"); return true } }`))
     .join("\n")
   // With their continuation lines (indented deeper).
@@ -164,7 +169,11 @@ function runService(body, options) {
         { bar: { layout: { right: [Object.assign({ id: "io.github.selfcrypto.power-saving" }, options.shellEntry)] } } }))
     }
     fs.writeFileSync(path.join(dir, "shell.qml"), serviceQml(body, options))
-    const env = Object.assign({}, process.env, {
+    if (options.realFlags) {
+      for (const d of ["bin", ".local/state/omarchy/toggles", ".local/state/omarchy/indicators"]) fs.mkdirSync(path.join(dir, d), { recursive: true })
+      fs.writeFileSync(path.join(dir, "bin", "omarchy-toggle"), "#!/bin/sh\nsleep 0.3\nf=\"$HOME/.local/state/omarchy/toggles/$1\"\n[ \"$2\" = on ] && touch \"$f\" || rm -f \"$f\"\n", { mode: 0o755 })
+    }
+    const env = Object.assign({}, process.env, options.realFlags ? { PATH: path.join(dir, "bin") + ":" + process.env.PATH } : {}, {
       HOME: dir, QT_QPA_PLATFORM: "offscreen", GSETTINGS_BACKEND: "memory",
       XDG_RUNTIME_DIR: path.join(dir, "runtime"), XDG_CACHE_HOME: path.join(dir, "cache"),
       XDG_STATE_HOME: path.join(dir, "state"), XDG_CONFIG_HOME: path.join(dir, "config")

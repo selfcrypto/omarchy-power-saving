@@ -2021,3 +2021,181 @@ test("a screensaver that is up stays known as started when its stage goes off", 
   `)
   assert.deepStrictEqual(r, { terminal: true, native: true })
 })
+
+// The finding of the third Codex review of 1.6.3: a probe's answer that is
+// older than a request.
+
+test("a stale flag probe must not discard the second screensaver switch", { skip }, () => {
+  const r = run(`
+    config({ screensaver: 100, lock: 900, lockEnabled: true })
+    // A probe started before the first action has read the absent flag.
+    setStageEnabled("screensaver", false)
+    // Its stdout is delivered while the writer is running.
+    applyScreensaverOff(false, "toggle-file")
+    setStageEnabled("screensaver", true)
+    result("queued", pendingScreensaverOff)
+    done()
+  `)
+  assert.strictEqual(r.queued, false, "the second request must remove the flag after the first creates it")
+})
+
+test("a stale state probe must not turn a second Stay Awake toggle around", { skip }, () => {
+  const r = run(`
+    config({ screensaver: 100, lock: 900, lockEnabled: true })
+    refreshStayAwakeState()
+    result("first", ipc.toggle())
+    stayAwakeFlagProbed(false)
+    result("kept", stayAwake)
+    result("second", ipc.toggle())
+    result("queued", hasPendingStayAwakePersist && pendingStayAwakePersist === false)
+    done()
+  `)
+  assert.deepStrictEqual(r, { first: "disabled", kept: true, second: "enabled", queued: true })
+})
+
+// Each flag: what the service shows, a request, the probe's answer, the ends
+// of the probe and the writer.
+const flags = {
+  screensaver: `{ on: function() { return screensaverOff }, ask: function(on) { setStageEnabled("screensaver", !on) },
+    refresh: refreshScreensaverToggle, answer: screensaverFlagProbed, probe: screensaverToggleProbe, writer: screensaverToggleWriter,
+    probeEnded: function() { flagProbeEnded(screensaverFlag, screensaverToggleProbe) }, written: screensaverToggleWritten,
+    file: screensaverToggleFile, readNow: readSettingsNow }`,
+  "Stay Awake": `{ on: function() { return stayAwake }, ask: function(on) { setIdleEnabled(!on) },
+    refresh: refreshStayAwakeState, answer: stayAwakeFlagProbed, probe: stayAwakeStateProbe, writer: stayAwakeStateWriter,
+    probeEnded: function() { flagProbeEnded(stayAwakeFlag, stayAwakeStateProbe) }, written: stayAwakePersisted,
+    file: stayAwakeStateFile, readNow: readStayAwakeNow }`
+}
+for (const [name, flag] of Object.entries(flags)) {
+  const start = `
+    config({ screensaver: 100, lock: 900, lockEnabled: true })
+    var f = ${flag}
+    function endProbe() { f.probe.running = false; f.probeEnded() }
+    function endWriter() { f.writer.running = false; f.written() }
+  `
+  test("flag probe, " + name + ": one from before or during a write is ignored after it too, one from after it counts", { skip }, () => {
+    const r = run(start + `
+      f.refresh()
+      f.ask(true)
+      endWriter()
+      f.answer(false)
+      result("fromBefore", f.on())
+      // The refresh after the write waited for the old probe.
+      endProbe()
+      result("probedAgain", f.probe.running)
+      f.answer(true)
+      endProbe()
+      result("once", !f.probe.running)
+      f.ask(false)
+      f.refresh()
+      endWriter()
+      f.answer(true)
+      result("fromDuring", f.on())
+      endProbe()
+      // Changed outside since the last write.
+      f.answer(true)
+      result("fromAfter", f.on())
+      done()
+    `)
+    assert.deepStrictEqual(r, { fromBefore: true, probedAgain: true, once: true, fromDuring: false, fromAfter: true })
+  })
+
+  test("flag probe, " + name + ": a queued request is held until its own write ends", { skip }, () => {
+    const r = run(start + `
+      f.ask(true)
+      f.ask(false)
+      endWriter()
+      result("writing", f.writer.running)
+      f.refresh()
+      f.answer(true)
+      result("held", f.on())
+      endWriter()
+      endProbe()
+      // The write did not take: the file has the last word.
+      f.answer(true)
+      result("file", f.on())
+      done()
+    `)
+    assert.deepStrictEqual(r, { writing: true, held: false, file: true })
+  })
+
+  test("flag probe, " + name + ": one from before a direct read does not replace what that read", { skip }, () => {
+    const r = run(start + `
+      f.refresh()
+      f.file.exists = true
+      f.readNow()
+      f.answer(false)
+      result("on", f.on())
+      done()
+    `)
+    assert.deepStrictEqual(r, { on: true })
+  })
+}
+
+test("the flags with their real probes, writers and watchers end where the last request left them", { skip }, () => {
+  let flagLeft = null
+  const r = run(`
+    config({ screensaver: 100, lock: 900, lockEnabled: true })
+    after(400, function() {
+      refreshScreensaverToggle()
+      setStageEnabled("screensaver", false)
+      // The probe has answered, the first write has not landed.
+      after(150, function() {
+        result("probed", !screensaverToggleProbe.running && screensaverToggleWriter.running)
+        setStageEnabled("screensaver", true)
+        refreshStayAwakeState()
+        setIdleEnabled(false)
+        setIdleEnabled(true)
+        setIdleEnabled(false)
+        after(1200, function() {
+          result("screensaver", screensaverEnabled)
+          result("stayAwake", stayAwake)
+          result("quiet", !screensaverToggleProbe.running && !screensaverToggleWriter.running && !stayAwakeStateProbe.running && !stayAwakeStateWriter.running)
+          Quickshell.execDetached(["rm", stayAwakeStatePath])
+          after(600, function() {
+            result("outside", stayAwake)
+            done()
+          })
+        })
+      })
+    })
+  `, { realFlags: true, inspect: dir => { flagLeft = require("node:fs").existsSync(dir + "/.local/state/omarchy/toggles/screensaver-off") } })
+  assert.deepStrictEqual(r, { probed: true, screensaver: true, stayAwake: true, quiet: true, outside: false })
+  assert.strictEqual(flagLeft, false)
+})
+
+// Quickshell: FileView.reload() during a load is dropped, so without care a
+// read "now" answers with what an earlier load saw.
+const writeLock = `
+  function writeLock(seconds) {
+    hostWriter.setText(JSON.stringify({ bar: { layout: { right: [{ id: pluginId, lock: seconds, lockEnabled: true }] } } }))
+    hostWriter.waitForJob()
+  }
+`
+test("a settings action reads the file again when a load from before the change is still running", { skip }, () => {
+  const r = run(writeLock + `
+    after(300, function() {
+      shellConfigFile.reload()
+      writeLock(1200)
+      setStageEnabled("lock", false)
+      result("written", hostEntry)
+      done()
+    })
+  `, { realConfig: true, shellEntry: { lock: 300, lockEnabled: true } })
+  assert.deepStrictEqual(r.written, { lock: 1200, lockEnabled: false })
+})
+
+test("a change notice during a load is not lost", { skip }, () => {
+  const r = run(writeLock + `
+    after(300, function() {
+      shellConfigFile.watchChanges = false
+      shellConfigFile.reload()
+      writeLock(1200)
+      shellConfigFile.fileChanged()
+      after(300, function() {
+        result("lock", stageTimeout("lock"))
+        done()
+      })
+    })
+  `, { realConfig: true, shellEntry: { lock: 300, lockEnabled: true } })
+  assert.deepStrictEqual(r, { lock: 1200 })
+})
