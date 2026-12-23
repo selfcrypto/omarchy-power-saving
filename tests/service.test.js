@@ -841,37 +841,103 @@ test("a screensaver on screen, skipped or started by hand is not launched again"
   assert.deepStrictEqual(r, { launched: true, skipped: false, shown: false, byHand: false })
 })
 
-// The launch helper itself in bash, with fakes for what it calls.
-test("the screensaver launch confirms a window or a lock, and reports a launcher that did nothing", { skip }, () => {
+// The launch helpers themselves in bash, with fakes for all they call: PATH
+// has the fakes first, and the native install folder is a temp one.
+function launchHelpers(body) {
   const fs = require("node:fs"), os = require("node:os"), path = require("node:path")
   const { spawnSync } = require("node:child_process")
-  const command = run(`result("command", screensaverLaunchCommand); done()`).command
+  const commands = run(`
+    result("terminal", terminalScreensaverCommand)
+    result("terminalForce", terminalScreensaverForceCommand)
+    result("native", nativeScreensaverCommand)
+    result("nativeForce", nativeScreensaverForceCommand)
+    done()
+  `)
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "power-saving-launch-"))
-  const attempt = (locked, launcherExit, clients, native) => {
-    const fake = (name, body) => fs.writeFileSync(path.join(dir, name), "#!/bin/sh\n" + body + "\n", { mode: 0o755 })
-    fake("omarchy-shell", "echo " + locked)
-    fake("omarchy-launch-screensaver", "touch " + dir + "/launched; exit " + launcherExit)
-    fake("hyprctl", "echo '" + clients + "'")
-    fs.mkdirSync(path.join(dir, "native"), { recursive: true })
-    fs.writeFileSync(path.join(dir, "native", "omarchy-screensaver"), "", { mode: 0o755 })
-    fs.rmSync(path.join(dir, "launched"), { force: true })
-    const status = spawnSync("bash", ["-c", command.replaceAll("/sys/class/drm", dir + "/drm")
-      .replaceAll("/usr/lib/omarchy-screensaver", dir + (native ? "/native" : "/none"))],
-      { env: { PATH: dir + ":" + process.env.PATH } }).status
-    return [status, fs.existsSync(path.join(dir, "launched"))]
+  const file = name => path.join(dir, name)
+  const fake = (name, script) => fs.writeFileSync(file(name), "#!/bin/bash\ncd " + dir + "\n" + script + "\n", { mode: 0o755 })
+  // `launcher` is the fake omarchy-launch-screensaver; `on` and `off` in it put
+  // the layer on screen and take it away.
+  const attempt = (kind, launcher, options) => {
+    options = Object.assign({ locked: "false", installed: kind.startsWith("native"), layer: false, clients: "[]", hyprctl: "exit 0" }, options)
+    for (const name of ["launched", "ended", "stopped", "layer", "native"]) fs.rmSync(file(name), { recursive: true, force: true })
+    if (options.installed) {
+      fs.mkdirSync(file("native"))
+      fs.writeFileSync(file("native/omarchy-screensaver"), "", { mode: 0o755 })
+    }
+    if (options.layer) fs.writeFileSync(file("layer"), "")
+    fake("omarchy-shell", "echo " + options.locked)
+    fake("omarchy-launch-screensaver", "on() { touch layer; }; off() { rm -f layer; }; echo \"$*\" > launched\n" + launcher)
+    fake("hyprctl", `case "$1" in
+      clients) echo '${options.clients}' ;;
+      layers) [ -e layer ] && ns=org.omarchy.screensaver || ns=omarchy-bar
+        printf '{"DP-1": {"levels": {"3": [{"namespace": "%s"}]}}}' "$ns"; ${options.hyprctl} ;;
+    esac`)
+    fake("pkill", "touch stopped; exit 1")
+    fake("pidwait", "exit 0")
+    const command = commands[kind].replaceAll("/sys/class/drm", file("drm")).replace("'/usr/lib/omarchy-screensaver'", "'" + file("native") + "'")
+      .replace("SECONDS + 15", "SECONDS + 1")
+    const status = spawnSync("bash", ["-c", command], { env: { PATH: dir + ":" + process.env.PATH }, timeout: 15000 }).status
+    const has = name => fs.existsSync(file(name))
+    return { status, launched: has("launched") ? fs.readFileSync(file("launched"), "utf8").trim() : null, ended: has("ended"), stopped: has("stopped") }
   }
-  const shown = JSON.stringify([{ class: "org.omarchy.screensaver" }])
-  // Omarchy's lock and this service's cleanup stop a screensaver by these patterns.
-  assert.doesNotMatch(command, /org.omarchy.screensaver|\/usr\/lib\/omarchy-screensaver\/omarchy-screensaver|omarchy-screensaver$/)
   try {
-    assert.deepStrictEqual(attempt("false", 0, shown), [0, true])
-    assert.deepStrictEqual(attempt("false", 0, "[]"), [4, true])
-    assert.deepStrictEqual(attempt("false", 1, shown), [4, true])
-    assert.deepStrictEqual(attempt("true", 0, "[]"), [0, false])
-    assert.deepStrictEqual(attempt("false", 0, "[]", true), [0, true])
+    body(attempt, commands)
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
   }
+}
+
+test("the terminal launch confirms a window or a lock, and reports a launcher that did nothing", { skip }, () => {
+  launchHelpers(attempt => {
+    const shown = { clients: JSON.stringify([{ class: "org.omarchy.screensaver" }]) }
+    const outcome = (launcher, options) => { const r = attempt("terminal", launcher, options); return [r.status, r.launched !== null] }
+    assert.deepStrictEqual(outcome("exit 0", shown), [0, true])
+    assert.deepStrictEqual(outcome("exit 0"), [4, true])
+    assert.deepStrictEqual(outcome("exit 1", shown), [4, true])
+    assert.deepStrictEqual(outcome("exit 0", { locked: "true" }), [0, false])
+  })
+})
+
+test("no launch helper matches the patterns that stop a screensaver or make the native one decline", { skip }, () => {
+  launchHelpers((attempt, commands) => {
+    for (const command of Object.values(commands))
+      assert.doesNotMatch(command, /org\.omarchy\.screensaver|\/usr\/lib\/omarchy-screensaver\/omarchy-screensaver|omarchy-screensaver$/)
+  })
+})
+
+test("a launch helper of the wrong kind launches nothing and says so", { skip }, () => {
+  launchHelpers(attempt => {
+    for (const kind of ["terminal", "terminalForce"]) assert.deepStrictEqual(attempt(kind, "on", { installed: true }),
+      { status: 5, launched: null, ended: false, stopped: false })
+    for (const kind of ["native", "nativeForce"]) assert.deepStrictEqual(attempt(kind, "on", { installed: false }),
+      { status: 5, launched: null, ended: false, stopped: false })
+  })
+})
+
+test("the native launch waits for a screensaver on screen past every limit, until it is dismissed", { skip }, () => {
+  launchHelpers(attempt => {
+    // The start limit is 1 s here.
+    for (const kind of ["native", "nativeForce"]) assert.deepStrictEqual(attempt(kind, "on; sleep 2.5; off; touch ended; exit 0"),
+      { status: 0, launched: kind === "native" ? "" : "force", ended: true, stopped: false })
+    // Hyprland not answering is no proof that nothing is on screen.
+    assert.deepStrictEqual(attempt("native", "sleep 2.5; touch ended; exit 0", { hyprctl: "exit 1" }),
+      { status: 0, launched: "", ended: true, stopped: false })
+  })
+})
+
+test("the native launch reports a launcher that failed or showed nothing", { skip }, () => {
+  launchHelpers(attempt => {
+    const status = (launcher, options) => attempt("native", launcher, options).status
+    assert.strictEqual(status("exit 1"), 4)
+    assert.strictEqual(status("on; sleep 0.6; exit 1"), 4)
+    // Declined with nothing on screen, then with a reason to decline.
+    assert.strictEqual(status("exit 0"), 4)
+    assert.strictEqual(status("exit 0", { layer: true }), 0)
+    assert.deepStrictEqual(attempt("native", "exit 0", { locked: "true" }), { status: 0, launched: null, ended: false, stopped: false })
+    // Still running, nothing on screen at the start limit: ended.
+    assert.deepStrictEqual(attempt("native", "sleep 4; touch ended"), { status: 4, launched: "", ended: false, stopped: true })
+  })
 })
 
 // Omarchy 4.6 native screensaver: detection by capability.
@@ -941,7 +1007,7 @@ test("native: the launcher has no time limit and is not an own action", { skip }
     done()
   `)
   assert.deepStrictEqual(r.command.slice(0, 2), ["bash", "-lc"])
-  assert.match(r.command[2], /omarchy-launch-screensaver \|\| exit 4/)
+  assert.match(r.command[2], /omarchy-launch-screensaver & /)
   assert.deepStrictEqual([r.up, r.ownActionRunning, r.launchGrace, r.mode], [true, false, true, "native"])
 })
 
@@ -1148,4 +1214,64 @@ test("native: the launcher is not killed by the helper limit", { skip }, () => {
   `)
   assert.ok(r.endedAfterMs >= 2400, String(r.endedAfterMs))
   assert.strictEqual(r.exitCode, 0)
+})
+
+test("a launch in the wrong mode is made again at once in the other one, without using up a retry", { skip }, () => {
+  const r = run(`
+    function exitLauncher(code) { screensaverProcess.running = false; handleScreensaverLaunchExit(code) }
+    config({ screensaver: 150, lock: 900, lockEnabled: true })
+    cycleMonitor.isIdle = true
+    noteIdle(150)
+    startIdleCycle()
+    var launches = [screensaverProcess.command.join(" ").indexOf("hyprctl clients") >= 0]
+    exitLauncher(5)
+    launches.push(nativeScreensaver, nativeScreensaverUp, helperLimit("screensaver"))
+    result("launches", launches)
+    result("retries", [screensaverRetries, screensaverRetryTimer.running])
+    // By hand, back the other way.
+    endAway("test")
+    endIdleCycle()
+    screensaverProcess.running = false
+    startScreensaver("ipc")
+    exitLauncher(5)
+    result("byHand", [nativeScreensaver, screensaverProcess.running, /omarchy-launch-screensaver force$/.test(screensaverProcess.command.join(" "))])
+    done()
+  `)
+  assert.deepStrictEqual(r, { launches: [true, true, true, 0], retries: [0, false], byHand: [false, true, true] })
+})
+
+test("native: input closes a screensaver this cycle found already up", { skip }, () => {
+  const r = run(native + `
+    config({ screensaver: 150, lock: 900, lockEnabled: true })
+    goAway()
+    exitLauncher(0)
+    result("retry", screensaverRetryTimer.running)
+    after(1700, function() {
+      watchMonitor.isIdle = false
+      handleActivity("watch")
+      result("away", away)
+      result("stop", screensaverStopProcess.command.join(" ").indexOf(nativeKill) >= 0)
+      result("stopExpected", screensaverStopExpected)
+      done()
+    })
+  `)
+  assert.deepStrictEqual(r, { retry: false, away: false, stop: true, stopExpected: false })
+})
+
+test("native: a screensaver started by hand is adopted by the cycle, not launched again", { skip }, () => {
+  const r = run(native + `
+    config({ screensaver: 150, lock: 900, lockEnabled: true })
+    startScreensaver("ipc")
+    var starts = 0
+    screensaverProcess.runningChanged.connect(function() { starts++ })
+    goAway()
+    result("starts", starts)
+    result("force", screensaverProcess.command.join(" ").indexOf("omarchy-launch-screensaver force &") >= 0)
+    cycleMonitor.isIdle = false
+    exitLauncher(0)
+    result("away", away)
+    result("retry", screensaverRetryTimer.running)
+    done()
+  `)
+  assert.deepStrictEqual(r, { starts: 0, force: true, away: false, retry: false })
 })

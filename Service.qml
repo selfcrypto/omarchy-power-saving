@@ -212,7 +212,8 @@ Item {
   // stops holding off activity. Each limit is several times what the command
   // takes; the screensaver launch waits up to 5 s per monitor for its window.
   // 0 runs a helper without a limit. A helper meant to stay up must also
-  // leave ownActionRunning, or activity is ignored for as long as it runs:
+  // leave ownActionRunning, or activity is ignored for as long as it runs, and
+  // bound its own steps:
   // the native screensaver's launcher is the one such helper, exempted in
   // helperLimit and ownActionRunning.
   property var helperSeconds: ({
@@ -260,6 +261,8 @@ Item {
   // screensaverStopExpected first.
   readonly property bool nativeScreensaverUp: nativeScreensaver && screensaverProcess.running
   property bool screensaverStopExpected: false
+  // The launch in flight was asked for from the panel or IPC, not by the cycle.
+  property bool screensaverByHand: false
 
   // Stage timeouts: above IdleModel.MAX_TIMEOUT_SECONDS (24 h) they read as 24 h.
   function secondsFromConfig(value, fallback) {
@@ -341,15 +344,40 @@ Item {
   readonly property string displaysOnCheck: "on=0 seen=0; for c in /sys/class/drm/card*-*; do [[ -r $c/status && $(<$c/status) == connected ]] || continue; seen=1; [[ -r $c/dpms && $(<$c/dpms) != On ]] || on=1; done; ((seen && !on)) && exit 3"
   readonly property int screensaverSkippedExitCode: 3
 
-  // The cycle's launch: exit 0 is a screensaver on screen, or a session that
-  // is locked and needs none, 4 a launcher that failed or opened no window.
-  // Omarchy 4.6 has a native screensaver without windows, whose launcher runs
-  // until it is dismissed, so there its own exit code decides. The class and
-  // that path are written so that the pkill -f patterns that stop a
-  // screensaver do not match this helper.
-  readonly property string screensaverLaunchCommand: root.displaysOnCheck + "; " + root.lockedCheck + " && exit 0; "
-    + "omarchy-launch-screensaver || exit 4; native=/usr/lib/omarchy-screensaver; [[ -x $native/omarchy-screensaver ]] && exit 0; "
+  // The launch helpers. Exit 0 is a screensaver on screen (native: that was on
+  // screen, since its launcher runs until it is dismissed) or a session that
+  // is locked and needs none, 3 dark monitors, 4 a launcher that failed or put
+  // nothing on screen, 5 a screensaver of the other kind than
+  // nativeScreensaver says (Omarchy updated under a running shell).
+  // The native binary's path and its layer namespace are written so that no
+  // helper contains them: pkill -f stops a screensaver by the path, and the
+  // binary declines to start while any command line contains the namespace.
+  readonly property int screensaverModeExitCode: 5
+  readonly property string nativeInstalledCheck: "(cd '" + nativeScreensaverPath.replace(/\/[^\/]*$/, "") + "' 2>/dev/null && [[ -x "
+    + nativeScreensaverPath.replace(/^.*\//, "") + " ]])"
+  readonly property string terminalScreensaverCommand: root.displaysOnCheck + "; " + root.nativeInstalledCheck + " && exit 5; "
+    + root.lockedCheck + " && exit 0; omarchy-launch-screensaver || exit 4; "
     + "hyprctl clients -j | grep -q '\"[o]rg.omarchy.screensaver\"' || exit 4"
+  readonly property string terminalScreensaverForceCommand: root.displaysOnCheck + "; " + root.nativeInstalledCheck
+    + " && exit 5; omarchy-launch-screensaver force"
+  // The native helper has no time limit, so it bounds its own steps. It reads
+  // Hyprland's layers until the screensaver is there, then only waits for
+  // the launcher. One not on screen after 15 s is ended; while hyprctl does
+  // not answer nothing is ended. A launcher that exits 0 without having shown
+  // anything declined: right when the session is locked or another
+  // screensaver is up, a failure otherwise.
+  readonly property string nativeLayersCheck: "layers() { local l; l=$(timeout 2 hyprctl layers -j 2>/dev/null) || return 2; "
+    + "[[ $l == *{* ]] || return 2; [[ $l == *\\\"[o]rg.omarchy.screensaver\\\"* ]]; }"
+  readonly property string nativeLockedCheck: "[[ $(timeout 5 omarchy-shell lock isLocked 2>/dev/null) == \"true\" ]]"
+  readonly property string nativeLaunchWait: "p=$!; " + root.nativeLayersCheck + "; s=1; end=$((SECONDS + 15)); "
+    + "while kill -0 $p 2>/dev/null; do layers; s=$?; ((s == 0)) && break; "
+    + "if ((SECONDS >= end)); then ((s == 2)) && break; " + root.nativeScreensaverStopCommand + "; kill -KILL $p 2>/dev/null; exit 4; fi; "
+    + "sleep 0.25; done; wait $p || exit 4; ((s == 1)) || exit 0; "
+    + root.nativeLockedCheck + " && exit 0; layers; (($? == 1)) && exit 4; exit 0"
+  readonly property string nativeScreensaverCommand: root.displaysOnCheck + "; " + root.nativeInstalledCheck + " || exit 5; "
+    + root.nativeLockedCheck + " && exit 0; omarchy-launch-screensaver & " + root.nativeLaunchWait
+  readonly property string nativeScreensaverForceCommand: root.displaysOnCheck + "; " + root.nativeInstalledCheck
+    + " || exit 5; omarchy-launch-screensaver force & " + root.nativeLaunchWait
 
   function launchScreensaver() {
     screensaverRetryTimer.stop()
@@ -357,7 +385,9 @@ Item {
     root.screensaverStartedThisCycle = true
     screensaverLaunchGraceTimer.restart()
     markOwnAction()
-    runProcess(screensaverProcess, "screensaver", root.screensaverLaunchCommand)
+    // Native: one already up, started by hand, keeps running and is adopted.
+    if (!screensaverProcess.running) root.screensaverByHand = false
+    runProcess(screensaverProcess, "screensaver", root.nativeScreensaver ? root.nativeScreensaverCommand : root.terminalScreensaverCommand)
   }
 
   // The screensaver on request (panel, IPC), outside any idle cycle: "force"
@@ -367,8 +397,9 @@ Item {
   function startScreensaver(reason) {
     logEvent("screensaver-now", reason || "requested")
     if (!screensaverProcess.running) root.screensaverStopExpected = false
+    if (!screensaverProcess.running) root.screensaverByHand = true
     markOwnAction()
-    runProcess(screensaverProcess, "screensaver", root.displaysOnCheck + "; omarchy-launch-screensaver force")
+    runProcess(screensaverProcess, "screensaver", root.nativeScreensaver ? root.nativeScreensaverForceCommand : root.terminalScreensaverForceCommand)
   }
 
   // The launch helper exited. Skipped on dark monitors is final. A failure or
@@ -380,6 +411,10 @@ Item {
       screensaverLaunchGraceTimer.stop()
       root.screensaverStartedThisCycle = false
       root.screensaverStopExpected = false
+      return
+    }
+    if (exitCode === root.screensaverModeExitCode) {
+      relaunchInOtherMode()
       return
     }
     if (root.nativeScreensaver && handleNativeScreensaverExit(exitCode)) return
@@ -401,6 +436,17 @@ Item {
     screensaverRetryTimer.restart()
   }
 
+  // Nothing was launched: the installed screensaver is of the other kind. The
+  // launch is made again in that mode, without using up a retry.
+  function relaunchInOtherMode() {
+    var before = root.nativeScreensaver
+    applyScreensaverMode(!before)
+    if (root.nativeScreensaver === before || root.screensaverStopExpected) return
+    if (root.screensaverByHand) startScreensaver("mode changed")
+    else if (root.idledThisCycle && root.screensaverStartedThisCycle && root.cycleEnabled && root.screensaverEnabled && root.cycleIdle)
+      launchScreensaver()
+  }
+
   // The native screensaver's launcher exited; true when that settles it. Stopped
   // by this service or the lock: no meaning. With the user away and active
   // again (the cycle monitor saw input) it was dismissed: the user is back,
@@ -416,6 +462,7 @@ Item {
       return true
     }
     if (root.away && !root.cycleIdle) {
+      root.screensaverStartedThisCycle = false
       userReturned("screensaver-dismissed")
       return true
     }
@@ -761,11 +808,13 @@ Item {
 
   // Native: the kill stock Omarchy 4.6 uses (pkill on the binary's path),
   // and the launcher's shell too, in case it has not started the binary yet.
+  // Also when this cycle's launch found one already up (from the menu), which
+  // has no process here.
   function stopScreensaver(reason) {
     if (root.nativeScreensaver) {
-      if (!screensaverProcess.running) return
+      if (!screensaverProcess.running && !root.screensaverStartedThisCycle) return
       logEvent("screensaver-stop", reason + " (native)")
-      root.screensaverStopExpected = true
+      root.screensaverStopExpected = screensaverProcess.running
       runProcess(screensaverStopProcess, "screensaver-stop", root.nativeScreensaverStopCommand)
       screensaverProcess.running = false
       return
@@ -779,6 +828,7 @@ Item {
   function userReturned(reason) {
     logEvent("user-returned", reason)
     var hadScreensaver = root.screensaverWindowCount > 0 || root.nativeScreensaverUp
+      || (root.nativeScreensaver && root.screensaverStartedThisCycle)
     if (hadScreensaver) stopScreensaver(reason)
     cancelIdleCycle(reason)
     endAway(reason)
@@ -896,7 +946,11 @@ Item {
     logEvent("standby", "displays off (" + (reason || "requested") + ")")
     markOwnAction()
     var tracked = root.screensaverWindowCount
-    if (root.nativeScreensaverUp) root.screensaverStopExpected = true
+    // The launcher's shell ends here, the screensaver in the cleanup step.
+    if (root.nativeScreensaverUp) {
+      root.screensaverStopExpected = true
+      screensaverProcess.running = false
+    }
     screensaverLaunchGraceTimer.stop()
     screensaverRetryTimer.stop()
     root.screensaverStartedThisCycle = false
