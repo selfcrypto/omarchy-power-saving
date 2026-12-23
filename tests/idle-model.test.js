@@ -251,6 +251,23 @@ test("a key taken out of the entry is a difference, pending until the file lacks
   assert.strictEqual(M.pendingAfterLoad([gone], { x: 2, y: 3 }).outcome, "acknowledged")
 })
 
+test("with the last panel gone only own keys the host did not change later stay pending, as the host's", () => {
+  const own = { changes: { lock: 900, standby: 700 }, before: { lock: 300, standby: 600 } }
+  const host = { changes: { lock: 300, x: 1 }, before: { lock: 900, x: undefined }, host: true }
+  const later = { changes: { x: 2 }, before: { x: 1 } }
+  assert.deepStrictEqual(M.pendingAfterRelease([own, host, later]), [
+    { changes: { standby: 700 }, before: { standby: 600 }, host: true },
+    { changes: { x: 2 }, before: { x: 1 }, host: true }
+  ])
+  assert.deepStrictEqual(M.pendingAfterRelease([host]), [])
+})
+
+test("a load keeps the origin of what stays pending", () => {
+  const host = { changes: { lock: 900, x: 1 }, before: { lock: 300, x: undefined }, host: true }
+  assert.deepStrictEqual(M.pendingAfterLoad([host], { lock: 300, x: 1 }).pending,
+    [{ changes: { lock: 900 }, before: { lock: 300 }, host: true }])
+})
+
 test("a stage timeout is at most 24 h, and its milliseconds fit a timer", () => {
   assert.strictEqual(M.MAX_TIMEOUT_SECONDS, 86400)
   assert.ok(M.MAX_TIMEOUT_SECONDS * 1000 < 2147483647)

@@ -306,3 +306,14 @@ Stay Awake does not close the screensaver in either mode ("Cancelling the idle c
 - An edit made to `shell.json` by hand is overwritten when a settings action runs before the host's file watcher has loaded it, normally milliseconds (reproduced headless, the version before kept it). The host reloads the file on change (`shell/shell.qml:164-173` in 4.6.2). The host saves its whole config on any other write too, so an edit to other parts of the file has the same window without this plugin
 - With no bar on screen, a CLI change and an IPC settings call a few milliseconds apart can still lose the CLI's
 **Alternative rejected.** Telling a newer file from an older one by the values the host has held: the values from before the first panel are unknown, so it can write back a key the host has changed.
+
+## 2026-12-23 · A change of the host's is followed, never retried
+**Decision.** Completes "The host's entry is the base of every write".
+- Changes that come from the host carry `host: true` in `pendingWrites` (`addHostChange`). The stages and the next write follow them until the file shows them. When only such changes are left at the settle time (2 s), nothing is sent and the file wins (`config-host-unsaved`)
+- When the last panel goes, the host's changes are dropped, and so is an own key the host changed later (`IdleModel.pendingAfterRelease`)
+- Own keys the host did not change stay in effect for the next write, marked as the host's to save. They are not issued again
+**Why.** Review of `5e0808f`: lock 300, `bar set` 1200, the last panel gone, `bar set` 300. The file already shows 300, which looks like a save still on its way, and the retry wrote 1200 to the host. An own write set back the same way did the same. The panel's echo has shown that the host holds an own write, so its save needs no retry from here.
+**Residual.** Without a panel the service sees only the file:
+- An own write, the last panel gone and a CLI change back to the old value before the host has saved: a settings action within the next 2 s writes the own value again
+- An own write made with no bar on screen is still retried, so the same CLI change back is undone by the retry
+**Alternative rejected.** Dropping own writes too when the last panel goes: a second settings action before the host has saved would undo the first.

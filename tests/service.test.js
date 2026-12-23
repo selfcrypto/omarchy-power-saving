@@ -299,6 +299,90 @@ test("with the last panel gone a write is built on the file again", { skip }, ()
   assert.deepStrictEqual(r, { one: true, none: null, written: { lock: 1200, standbyEnabled: true } })
 })
 
+// Review of 5e0808f: the retry sent a change the host had made and taken back.
+// The host saves only its last state, and the settle timer runs by itself.
+const settled = body => run(`
+  after(300, function() {
+    pendingSettleTimer.interval = 200
+    fileHost(fileEntrySettings, 0)
+    var asked = 0
+    var accept = root.shell.updateEntryInline
+    root.shell = { updateEntryInline: function(id, next) { asked++; return accept(id, next) } }
+    ${body}
+    after(1500, function() {
+      result("asked", asked)
+      result("host", hostMemory)
+      result("file", fileEntrySettings)
+      result("effective", entrySettings)
+      result("pending", [pendingWrites.length, pendingSettleTimer.running])
+      done()
+    })
+  })
+`, { realConfig: true, shellEntry: { lock: 300, lockEnabled: true, standbyEnabled: false } })
+const settledCases = [
+  ["a time set and set back, the last panel gone in between", `
+    var panel = addPanel()
+    hostSet("lock", 1200)
+    removePanel(panel)
+    hostSet("lock", 300)`, 0, {}],
+  ["a switch set and set back, the last panel gone in between", `
+    var panel = addPanel()
+    hostSet("lockEnabled", false)
+    removePanel(panel)
+    hostSet("lockEnabled", true)`, 0, {}],
+  ["a time set and set back with the panel there", `
+    addPanel()
+    hostSet("lock", 1200)
+    hostSet("lock", 300)`, 0, {}],
+  ["an own write set back by the host, the last panel gone in between", `
+    var panel = addPanel()
+    setStageTimeout("lock", 1200)
+    removePanel(panel)
+    hostSet("lock", 300)`, 1, {}],
+  ["an own write set back by the host before the last panel goes", `
+    var panel = addPanel()
+    setStageTimeout("lock", 1200)
+    hostSet("lock", 300)
+    removePanel(panel)`, 1, {}],
+]
+for (const [name, body, asked, changed] of settledCases) {
+  test("no retry undoes the host: " + name, { skip }, () => {
+    const entry = Object.assign({ lock: 300, lockEnabled: true, standbyEnabled: false }, changed)
+    assert.deepStrictEqual(settled(body), { asked, host: entry, file: entry, effective: entry, pending: [0, false] })
+  })
+}
+
+test("a change of the host's own is never sent back to it, and the file wins when it is not saved", { skip }, () => {
+  const r = settled(`
+    addPanel()
+    hostDelayMs = 60000
+    hostSet("lock", 1200)
+    result("lock", stageTimeout("lock"))`)
+  assert.strictEqual(r.lock, 1200)
+  assert.strictEqual(r.asked, 0)
+  assert.strictEqual(r.host.lock, 1200)
+  assert.strictEqual(r.effective.lock, 300)
+  assert.deepStrictEqual(r.pending, [0, false])
+})
+
+test("an own write not saved yet is kept by the next one after the last panel is gone", { skip }, () => {
+  const entry = { screensaver: 150, lock: 900, lockEnabled: true, standby: 600, standbyEnabled: true }
+  const r = run(`
+    after(300, function() {
+      fileHost(fileEntrySettings, 300)
+      var panel = addPanel()
+      setStageTimeout("lock", 900)
+      removePanel(panel)
+      after(100, function() {
+        result("released", hostEntrySettings)
+        setStageEnabled("standby", true)
+        after(900, function() { result("host", hostMemory); result("file", fileEntrySettings); result("pending", pendingWrites.length); done() })
+      })
+    })
+  `, { realConfig: true, shellEntry: { screensaver: 150, lock: 300, lockEnabled: true, standby: 600, standbyEnabled: false } })
+  assert.deepStrictEqual(r, { released: null, host: entry, file: entry, pending: 0 })
+})
+
 test("a time the host already took from bar set is not refused", { skip }, () => {
   const r = unsavedHost(`
     hostSet("lock", 1200)

@@ -91,7 +91,8 @@ Item {
   // host's own differences from the file (noteHostEntry, adoptHostEntry). The
   // entry in effect is the file's with these keys on top, so a second write
   // keeps the first and a key changed elsewhere meanwhile is kept too.
-  // Unconfirmed writes are issued again (pendingSettleTimer, retryPendingWrite).
+  // Unconfirmed writes are issued again (pendingSettleTimer, retryPendingWrite),
+  // but not the ones marked `host: true`: the host has those and saves them.
   property var pendingWrites: []
   property int pendingRetries: 0
   readonly property int pendingRetryLimit: 3
@@ -1531,6 +1532,12 @@ Item {
     pendingSettleTimer.restart()
   }
 
+  // Followed until the file shows it, never written by this service.
+  function addHostChange(change) {
+    change.host = true
+    addPendingWrite(change)
+  }
+
   // The host hands the entry back through the panel before updateEntryInline
   // returns. That echo is this service's own write, which the caller records.
   function writeHostEntry(next) {
@@ -1560,14 +1567,21 @@ Item {
     var change = accepted ? IdleModel.entryChanges(root.entrySettings, accepted.changes) : null
     if (!change) return
     logEvent("config-host-change", Object.keys(change.changes).join(", "))
-    addPendingWrite(change)
+    addHostChange(change)
   }
 
   // A panel is going (its monitor, or the widget). After the last one nobody
-  // reports the host's changes, so the entry it left is no base for a write.
+  // reports the host's changes, so the entry it left is no base for a write
+  // and the host may have taken back any change still pending. The host's own
+  // are dropped. This service's stay in effect for the next write until the
+  // file has had its time, and are not issued again.
   function releaseHostEntry(panel) {
     root.hostEntryPanels = root.hostEntryPanels.filter(function(p) { return p !== panel })
-    if (root.hostEntryPanels.length === 0) root.hostEntrySettings = null
+    if (root.hostEntryPanels.length > 0) return
+    root.hostEntrySettings = null
+    var left = IdleModel.pendingAfterRelease(root.pendingWrites)
+    if (left.length) root.pendingWrites = left
+    else clearPendingWrites()
   }
 
   // Before a write: whatever still tells the entry in effect from the host's
@@ -1577,7 +1591,7 @@ Item {
   function adoptHostEntry() {
     if (root.hostEntrySettings === null) return
     var change = IdleModel.entryDiff(root.entrySettings, root.hostEntrySettings)
-    if (change) addPendingWrite(change)
+    if (change) addHostChange(change)
   }
 
   // shell.json read now instead of at the watcher's next reload: the load
@@ -1662,11 +1676,17 @@ Item {
   // The entry is built again on the same base as a first write, so a key
   // changed elsewhere since the first try is kept. The host answers false when
   // its own copy already holds the entry (the file write is still on its way)
-  // and writes it when it lost it. After pendingRetryLimit tries the file wins.
+  // and writes it when it lost it. After pendingRetryLimit tries the file wins,
+  // and at once when every key left is the host's to save.
   function retryPendingWrite() {
     if (root.pendingWrites.length === 0) return
     readShellConfigNow()
     if (root.pendingWrites.length === 0) return
+    if (root.pendingWrites.every(function(write) { return write.host === true })) {
+      logEvent("config-host-unsaved", "shell.json does not show the host's last change, the file wins")
+      clearPendingWrites()
+      return
+    }
     if (root.pendingRetries >= root.pendingRetryLimit) {
       logEvent("config-unconfirmed", "shell.json did not show the last write after "
         + root.pendingRetries + " retries, the file wins")

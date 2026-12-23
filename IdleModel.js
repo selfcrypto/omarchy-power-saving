@@ -363,6 +363,29 @@ function entryInEffect(fileEntry, pending) {
   return out
 }
 
+// What stays pending when no panel is left to report the host's changes: the
+// keys this service wrote and the host did not change later. The host held them
+// when last seen and saves them itself, so they are its own from here on.
+function pendingAfterRelease(pending) {
+  var out = []
+  var byHost = {}
+  for (var i = (pending || []).length - 1; i >= 0; i--) {
+    var write = pending[i]
+    var changes = {}
+    var before = {}
+    var count = 0
+    for (var key in write.changes) {
+      if (write.host) byHost[key] = true
+      if (byHost[key]) continue
+      changes[key] = write.changes[key]
+      before[key] = write.before[key]
+      count++
+    }
+    if (count) out.unshift({ changes: changes, before: before, host: true })
+  }
+  return out
+}
+
 // After a reload, what is still pending, key by key. For each key the pending
 // writes set, the values it went through are the one before the oldest write
 // and each write's value. The file shows:
@@ -420,7 +443,10 @@ function pendingAfterLoad(pending, fileEntry) {
       before[c] = list[p].before[c]
       count++
     }
-    if (count) next.push({ changes: changes, before: before })
+    if (!count) continue
+    var kept = { changes: changes, before: before }
+    if (list[p].host) kept.host = true
+    next.push(kept)
   }
   var outcome = !next.length ? (outside.length ? "outside" : "acknowledged")
     : (changedAny ? "partial" : "in-transit")
@@ -463,6 +489,7 @@ if (typeof module !== "undefined") {
     entryChanges: entryChanges,
     entryDiff: entryDiff,
     entryInEffect: entryInEffect,
+    pendingAfterRelease: pendingAfterRelease,
     pendingAfterLoad: pendingAfterLoad
   }
 }

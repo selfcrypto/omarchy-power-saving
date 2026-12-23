@@ -24,7 +24,7 @@ With the branch in the plugin clone and the shell restarted (`docs/runbooks/test
 2. The log has `config-host-change: lock` for that `bar set`. It shows that `Panel.qml` hands the entry over in the real
    bar, which the headless tests only imitate
 
-Both were seen on 2026-12-23 with `d3f99bd`. The host's entry became the base of every write after that, so they are owed again
+Both were seen on 2026-12-23 with `d3f99bd`. The host's entry became the base of every write after that, and its changes are no longer retried, so they are owed again
 for the new code.
 
 The save takes about 10 ms and two commands typed one after the other are slower, so 1 can pass without the fix. 2 is the
