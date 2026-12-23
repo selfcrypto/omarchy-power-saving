@@ -17,7 +17,7 @@ Budget 15 KB.
 
 ## Live check of 1.6.3 on Omarchy 4.6 (this desktop has 4.6.2)
 
-Done on 2026-12-23 with the branch copied into the plugin clone: 1 (`native`), 2, 3, 4 (lock at 180 s, `lock-confirmed` 123 ms later, no timeout, retry or refusal in the log) and 9. Kike has not yet said whether the screensaver was drawn on both monitors and the cursor was visible after the unlock. Not done: 5, 6, 7, 8. All with Kike at the desk. Copy the branch into the plugin clone, `omarchy restart shell` with no
+Done on 2026-12-23 with the branch copied into the plugin clone, Kike at the desk and no timeout, retry, unconfirmed or refused event in the log: 1 (`native`), 2, 3, 4 (lock at 180 s, `lock-confirmed` 123 ms later), 5 (standby at 120 s, `standby-confirmed` 0.6 s later, monitors dark 4 minutes until input, then the lock at 300 s with the monitors off, `lock-confirmed` in 72 ms), 6 (the screensaver stayed up 25 s after `idle disable`; the script switched idle back on 4 s before the volume key, which closed it with `screensaver-stop: activity (native)`, so the key press with idle still off was not seen), 7 (79 s up after `idle screensaver`, kept across the cycle start at 60 s, closed by input) and 9. Not done: 8 (real suspend). All with Kike at the desk. Copy the branch into the plugin clone, `omarchy restart shell` with no
 screensaver up (`docs/runbooks/testing.md`). Stay Awake off, screensaver 60 s, lock 180 s, standby and
 suspend off, old values noted first. No open terminal, editor or agent may have the screensaver's layer
 namespace on its command line: the binary then declines to start (`screensaver-unconfirmed` in the log).
