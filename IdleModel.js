@@ -257,14 +257,17 @@ function isObject(value) {
 
 var STAGE_KEYS = ["screensaver", "standby", "lock", "suspend", "lockEnabled", "standbyEnabled", "suspendEnabled", "hibernate", "hibernateEnabled", "suspendThenHibernate"]
 
+// The sections of bar.layout, in the host's order (its Util.barSections).
+// Before Omarchy 4.5 there are only left, center and right.
+var BAR_SECTIONS = ["left", "centerBegin", "center", "centerEnd", "right", "tray"]
+
 // Inline settings of one bar entry (`{ id, ...settings }` in bar.layout.*),
 // without the id; {} when the entry is absent, so reads fall back.
 function barEntrySettings(barConfig, id) {
   var layout = barConfig && barConfig.layout ? barConfig.layout : null
   if (!layout) return {}
-  var sections = ["left", "center", "right"]
-  for (var s = 0; s < sections.length; s++) {
-    var entries = Array.isArray(layout[sections[s]]) ? layout[sections[s]] : []
+  for (var s = 0; s < BAR_SECTIONS.length; s++) {
+    var entries = Array.isArray(layout[BAR_SECTIONS[s]]) ? layout[BAR_SECTIONS[s]] : []
     for (var i = 0; i < entries.length; i++) {
       var entry = entries[i]
       if (!entry || String(entry.id || "") !== String(id)) continue

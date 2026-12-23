@@ -159,6 +159,21 @@ test("a write keeps a key changed on disk that the watcher has not read yet", { 
   assert.strictEqual(r.pending, 0)
 })
 
+test("the settings are read and a write confirmed with the widget beside the clock", { skip }, () => {
+  const r = run(`
+    function load(entry) { applyShellConfigText(JSON.stringify({ bar: { layout: { left: [], centerEnd: [{ id: "omarchy.weather" }, Object.assign({ id: pluginId }, entry)], right: [] } } })) }
+    load({ lock: 900, lockEnabled: true })
+    result("lock", stageTimeout("lock"))
+    setStageTimeout("lock", 1200)
+    result("written", hostEntry)
+    result("pending", pendingWrites.length)
+    load(hostEntry)
+    result("landed", pendingWrites.length)
+    done()
+  `)
+  assert.deepStrictEqual(r, { lock: 900, written: { lock: 1200, lockEnabled: true }, pending: 1, landed: 0 })
+})
+
 // The finding of the marketplace review of 1.6.3: a change the host accepted
 // and had not saved yet was overwritten by the plugin's next write.
 const unsavedHost = body => run(`

@@ -8,11 +8,24 @@ Budget 15 KB.
 | Thing | State |
 |---|---|
 | Released | 1.6.0 (`8be2ffe`), verified on the marketplace (#12622, approved 2026-10-26) |
-| In review | 1.6.3 (tag `v1.6.3`), a fresh `[Verify]` filed on 2026-12-23. #15657 (1.6.2) was closed on 2026-12-12 with two Medium findings open (writes over a CLI change, lock marked done before it is confirmed), both answered in 1.6.3, with the same defect fixed in standby, suspend, hibernate and screensaver, and the native screensaver of Omarchy 4.6. Push nothing until it is approved |
+| In review | 1.6.3 (tag `v1.6.3`), `[Verify]` #19462 filed on 2026-12-23, reviewed with one finding (a `bar set` the host has not saved yet is overwritten), answered in 1.6.4. #15657 (1.6.2) was closed on 2026-12-12 with two Medium findings open (writes over a CLI change, lock marked done before it is confirmed), both answered in 1.6.3, with the same defect fixed in standby, suspend, hibernate and screensaver, and the native screensaver of Omarchy 4.6. Push nothing until it is approved |
+| Branch `fix/host-entry-merge` | 1.6.4, local, not pushed. Answers the review of 1.6.3 on #19462: a write keeps a `bar set` the host has accepted and not saved. Also reads the entry in the bar sections added in Omarchy 4.5. One live check owed, below |
 | `main` on GitHub | 1.6.3, tag `v1.6.3` |
 | Installed copy | 1.6.3, the released commit |
 | Branch `feat/native-screensaver-46` | Superseded: both commits are in the 1.6.3 branch, changed there. Can be deleted |
 | Not checked live | 1.6.2 ran only in the headless service tests (44) and the review reproductions. The screen was locked during the release, so the shell was not restarted. Live check steps: two quick IPC timeout writes on stages that are off, both must reach `~/.config/omarchy/shell.json` |
+
+## Live check owed for 1.6.4
+
+With the branch in the plugin clone and the shell restarted (`docs/runbooks/testing.md`), old values noted first:
+
+1. `omarchy bar set io.github.selfcrypto.power-saving lock 1200` followed at once by `omarchy-shell idle stage standby on`:
+   `~/.config/omarchy/shell.json` has both
+2. The log has `config-host-change: lock` for that `bar set`. It shows that `Panel.qml` hands the entry over in the real
+   bar, which the headless tests only imitate
+
+The save takes about 10 ms and two commands typed one after the other are slower, so 1 can pass without the fix. 2 is the
+proof of the panel's part. A `bar set` of the value already in effect logs nothing.
 
 ## Live check of 1.6.3 on Omarchy 4.6 (this desktop has 4.6.2)
 
@@ -59,6 +72,9 @@ On an Omarchy before 4.6 the same build shows `"terminal"` and behaves as 1.6.2.
 
 ## Done
 
+- **2026-12-23.** 1.6.4 on branch `fix/host-entry-merge`: changes the host has not saved come from the panel (decision
+  "Changes the host has not saved yet come from the panel"), and the entry is looked up in the host's six bar sections.
+  316 node tests pass.
 - **2026-12-23.** 1.6.3, same branch: the two Medium findings of the fourth Codex review. `idle wake`, Stay Awake or the
   standby stage going off drops an `idle standby` still inside its 500 ms delay (decision "A wake that was asked for
   drops an IPC standby still waiting"). A screensaver or lock switched

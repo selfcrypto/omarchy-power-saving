@@ -23,7 +23,7 @@ On/off switch with the size and off look of the shell's ToggleSwitch and an
 - property knobInset L31
 - property pad L32
 
-## IdleModel.js (452 lines)
+## IdleModel.js (455 lines)
 Pure helpers shared by Service.qml and Panel.qml. Cloned from
 - function secondsFromConfig L4
 - const MAX_TIMEOUT_SECONDS L13: keeps every interval far inside it.
@@ -53,14 +53,15 @@ Pure helpers shared by Service.qml and Panel.qml. Cloned from
 - function hibernateDelayHint L242: The box's tooltip: the value in full, where it comes from, how to change it.
 - function isObject L254
 - const STAGE_KEYS L258
-- function barEntrySettings L262: without the id; {} when the entry is absent, so reads fall back.
-- function mergedStageConfig L281: A key missing from both stays missing so Service.qml's defaults apply.
-- function exclusiveSettings L296: while suspend is. Covers config edited by hand.
-- function stageSettingsFor L306
-- function sameValue L316
-- function entryChanges L324: change: the write only ever adds or sets keys.
-- function entryInEffect L342: the file's.
-- function pendingAfterLoad L365: "none"          nothing was pending
+- const BAR_SECTIONS L262: Before Omarchy 4.5 there are only left, center and right.
+- function barEntrySettings L266: without the id; {} when the entry is absent, so reads fall back.
+- function mergedStageConfig L284: A key missing from both stays missing so Service.qml's defaults apply.
+- function exclusiveSettings L299: while suspend is. Covers config edited by hand.
+- function stageSettingsFor L309
+- function sameValue L319
+- function entryChanges L327: change: the write only ever adds or sets keys.
+- function entryInEffect L345: the file's.
+- function pendingAfterLoad L368: "none"          nothing was pending
 
 ## IdleSchedule.qml (200 lines)
 The stages in the order they fire: one stop per stage, sorted by timeout,
@@ -413,7 +414,7 @@ Power-saving idle service in five stages, each with its own switch and
 - function armMonitor L1929
 - function syncMonitors L1946
 
-## tests/idle-model.test.js (259 lines)
+## tests/idle-model.test.js (276 lines)
 Stage order within a group: `node --test tests/`.
 - function states L6
 - function fakeService L141: and the plugin sees the file only when `reload` runs.
@@ -425,12 +426,12 @@ Runs Service.qml's own properties, functions, timers and change handlers in
 - function serviceQml L62
 - function runService L199
 
-## tests/service.test.js (2482 lines)
+## tests/service.test.js (2497 lines)
 Service.qml run headless (tests/service-harness.js). Skipped without quickshell.
 - function run L8
-- function lockAttempt L716: before the lock was confirmed, and a refusal or timeout was never retried.
-- function standbyAttempt L794: stage marked done before its helper confirmed it.
-- function sleepAttempt L905: an hour back, as the wall clock does over a suspend.
-- function screensaverAttempt L1078
-- function launchHelpers L1165: has the fakes first, and the native install folder is a temp one.
-- function probeMode L1264: The probe is Service.qml's own check run as a real process; HOME is the temp folder.
+- function lockAttempt L731: before the lock was confirmed, and a refusal or timeout was never retried.
+- function standbyAttempt L809: stage marked done before its helper confirmed it.
+- function sleepAttempt L920: an hour back, as the wall clock does over a suspend.
+- function screensaverAttempt L1093
+- function launchHelpers L1180: has the fakes first, and the native install folder is a temp one.
+- function probeMode L1279: The probe is Service.qml's own check run as a real process; HOME is the temp folder.

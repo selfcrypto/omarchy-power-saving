@@ -257,3 +257,20 @@ test("bounds always end at the 24 h limit", () => {
   assert.deepStrictEqual(M.cappedBounds({ min: 10, max: 1200 }), { min: 10, max: 1200 })
   assert.deepStrictEqual(M.cappedBounds({ min: 10, max: 100000 }), { min: 10, max: 86400 })
 })
+
+// The sections of Omarchy 4.6.2, shell/Commons/Util.qml barSections.
+for (const section of ["left", "centerBegin", "center", "centerEnd", "right", "tray"]) {
+  test("the plugin's entry is found in the bar section " + section, () => {
+    const layout = { left: [], centerBegin: [], center: [{ id: "omarchy.clock", lock: 1 }], centerEnd: [], right: [], tray: [] }
+    layout[section] = layout[section].concat([{ id: "mine", lock: 900, lockEnabled: true }])
+    assert.deepStrictEqual(M.barEntrySettings({ layout }, "mine"), { lock: 900, lockEnabled: true })
+  })
+}
+
+test("a layout from before Omarchy 4.5, with three sections, is read as before", () => {
+  const layout = { left: [{ id: "omarchy.menu" }], center: ["omarchy.clock"], right: [{ id: "mine", lock: 900 }] }
+  assert.deepStrictEqual(M.barEntrySettings({ layout }, "mine"), { lock: 900 })
+  assert.deepStrictEqual(M.barEntrySettings({ layout }, "other"), {})
+  assert.deepStrictEqual(M.barEntrySettings({ layout: {} }, "mine"), {})
+  assert.deepStrictEqual(M.barEntrySettings(null, "mine"), {})
+})
