@@ -15,17 +15,17 @@ Budget 15 KB.
 | Branch `feat/native-screensaver-46` | Superseded: both commits are in the 1.6.3 branch, changed there. Can be deleted |
 | Not checked live | 1.6.2 ran only in the headless service tests (44) and the review reproductions. The screen was locked during the release, so the shell was not restarted. Live check steps: two quick IPC timeout writes on stages that are off, both must reach `~/.config/omarchy/shell.json` |
 
-## Live check owed for 1.6.4
+## Live check of 1.6.4
 
-With the branch in the plugin clone and the shell restarted (`docs/runbooks/testing.md`), old values noted first:
+Done on 2026-12-23 with `d117b8e` in the plugin clone and the shell restarted (new `service-ready` seen), Omarchy 4.6.2, two monitors:
 
-1. `omarchy bar set io.github.selfcrypto.power-saving lock 1200` followed at once by `omarchy-shell idle stage standby on`:
-   `~/.config/omarchy/shell.json` has both
-2. The log has `config-host-change: lock` for that `bar set`. It shows that `Panel.qml` hands the entry over in the real
-   bar, which the headless tests only imitate
+1. `omarchy bar set io.github.selfcrypto.power-saving lock 1200` followed at once by `omarchy-shell idle stage standby off`:
+   `~/.config/omarchy/shell.json` had both, and the log had `config-host-change: lock` before `config: standby off`
+2. The same back to 300 and on: both kept
+3. `bar set` to 1200 and back to 300 with no plugin action, 5 s wait: two `config-host-change: lock` lines, no retry, the file kept 300
 
-Both were seen on 2026-12-23 with `d3f99bd`. The host's entry became the base of every write after that, and its changes are no longer retried, so they are owed again
-for the new code.
+A restart asked for while the session is locked is refused, and copied files then only hot-reload, which keeps the old service.
+Check the restart's exit code and a new `service-ready` line before any live check.
 
 The save takes about 10 ms and two commands typed one after the other are slower, so 1 can pass without the fix. 2 is the
 proof of the panel's part. A `bar set` of the value already in effect logs nothing.
