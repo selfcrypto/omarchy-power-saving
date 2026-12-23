@@ -198,9 +198,14 @@ Item {
   property int sleepRetries: 0
   property string sleepRetryStage: ""
   // When the last sleep helper started (epoch ms, 0 when none matters any
-  // more), sleepClock at that moment (sleptSinceCall).
+  // more), sleepClock at that moment (sleptSinceCall), and the absence it was
+  // started in (awaySince, 0 for none).
   property double sleepCallAt: 0
   property double sleepCallElapsed: 0
+  property double sleepCallAway: 0
+  // The machine slept and the user came back while the sleep helper still
+  // runs: it no longer explains input (ownActionRunning).
+  property bool sleepHelperOutlived: false
   // A stage came due while an own action held activity off; ownActionTimer
   // schedules it again once that check has run (scheduleAwayStage).
   property bool overdueDeferred: false
@@ -804,7 +809,8 @@ Item {
   // The native screensaver's launcher is not one: it runs until dismissed,
   // and only its launch holds activity off (markOwnAction's grace).
   readonly property bool ownActionRunning: (screensaverProcess.running && !nativeScreensaver)
-    || screensaverStopProcess.running || standbyOffProcess.running || lockProcess.running || sleepRunning
+    || screensaverStopProcess.running || standbyOffProcess.running || lockProcess.running
+    || (sleepRunning && !sleepHelperOutlived)
   readonly property bool ownActionRecent: ownActionRunning || ownActionTimer.running
 
   function markOwnAction() {
@@ -844,6 +850,7 @@ Item {
     if (!root.away) return
     logEvent("away-end", reason || "requested")
     root.awaySince = 0
+    if (root.sleepRunning && sleptSinceCall()) root.sleepHelperOutlived = true
     root.sleepCallAt = 0
     root.cycleDoneThisAway = false
     resetStageAttempts()
@@ -909,14 +916,14 @@ Item {
   }
 
   function fireAwaySuspend() {
-    if (!root.away || !root.suspendArmed || root.suspendFiredThisAway) return
+    if (!root.away || !root.suspendArmed || root.suspendFiredThisAway || root.sleepRunning) return
     root.suspendFiredThisAway = true
     root.sleepRetries = 0
     suspendSystem("suspend-timeout", true)
   }
 
   function fireAwayHibernate() {
-    if (!root.away || !root.hibernateArmed || root.hibernateFiredThisAway) return
+    if (!root.away || !root.hibernateArmed || root.hibernateFiredThisAway || root.sleepRunning) return
     root.hibernateFiredThisAway = true
     root.sleepRetries = 0
     hibernateSystem("hibernate-timeout", true)
@@ -1232,6 +1239,8 @@ Item {
     markOwnAction()
     root.sleepCallAt = Date.now()
     root.sleepCallElapsed = sleepClock.elapsedMs()
+    root.sleepCallAway = root.awaySince
+    root.sleepHelperOutlived = false
     runProcess(process, label, "omarchy-system-lock; " + call)
   }
 
@@ -1252,19 +1261,24 @@ Item {
   // sleep the helper can still end with another code (124, its limit), so the
   // clocks decide first. Anything else was refused: standby and lock take over
   // again and the stage is tried again after sleepRetrySeconds, while the user
-  // stays away and it stays on.
+  // stays away and it stays on. A call from an earlier absence, or from before
+  // this one, only lets the stages it held back be scheduled.
   function handleSleepExit(label, exitCode) {
-    var slept = sleptSinceCall()
+    var slept = root.sleepHelperOutlived || sleptSinceCall()
+    var sameAway = root.sleepCallAway === root.awaySince
+    root.sleepHelperOutlived = false
     if (exitCode === 0 || slept) {
       logEvent(label + "-confirmed", slept ? "slept" : "accepted")
       root.sleepCallAt = 0
       // Whatever idle time there is after the resume counts from scratch.
-      endAway(label)
+      if (sameAway) endAway(label)
+      else scheduleAwayStages()
       return
     }
     logEvent(label + "-refused", "exitCode=" + exitCode)
-    if (!root.away) {
+    if (!root.away || !sameAway) {
       root.sleepCallAt = 0
+      scheduleAwayStages()
       return
     }
     // The helper ran the lock unconfirmed, perhaps in place of the lock stage.

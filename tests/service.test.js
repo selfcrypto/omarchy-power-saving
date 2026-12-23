@@ -1523,6 +1523,61 @@ for (const stage of ["lock", "standby"]) test("a " + stage + " retry due during 
   assert.deepStrictEqual(r, { held: true, away: false, retried: false })
 })
 
+// A sleep helper can outlive the resume, up to its limit.
+test("a sleep helper that ends in a later absence leaves that absence alone", { skip }, () => {
+  for (const code of [0, 1, 124]) for (const slept of [true, false]) {
+    const r = run(lifecycle + `
+      goAway("suspend", 400)
+      fireAwaySuspend()
+      ${slept ? "sleepAnHour(); handleActivity(\"watch\")" : "endAway(\"test\")"}
+      result("ended", !away)
+      noteIdle(100)
+      cycleMonitor.isIdle = true
+      startIdleCycle()
+      suspendProcess.running = false
+      handleSleepExit("suspend", ${code})
+      result("away", away)
+      result("cycle", idledThisCycle)
+      result("locking", lockProcess.running)
+      result("lockTimer", lockTimer.running)
+      result("retry", sleepRetryTimer.running)
+      done()
+    `)
+    assert.deepStrictEqual(r, { ended: true, away: true, cycle: true, locking: false, lockTimer: true, retry: false }, code + " " + slept)
+  }
+})
+
+test("after a resume a sleep helper still running does not hide the user in the next absence", { skip }, () => {
+  const r = run(lifecycle + `
+    goAway("suspend", 400)
+    fireAwaySuspend()
+    sleepAnHour()
+    handleActivity("watch")
+    noteIdle(100)
+    screensaverProcess.running = false
+    ownActionTimer.stop()
+    result("away", away)
+    handleActivity("watch")
+    result("afterInput", away)
+    done()
+  `)
+  assert.deepStrictEqual(r, { away: true, afterInput: false })
+})
+
+test("a hibernate due under a suspend call is scheduled again when that is refused", { skip }, () => {
+  const r = run(lifecycle + `
+    goAway("suspend", 400)
+    fireAwaySuspend()
+    config(settings({ hibernateEnabled: true }))
+    fireAwayHibernate()
+    stages.suspend.fail()
+    result("fired", hibernateFiredThisAway)
+    result("due", hibernateAwayTimer.running || overdueDeferred)
+    done()
+  `)
+  assert.deepStrictEqual(r, { fired: false, due: true })
+})
+
 test("a standby asked for over IPC just before a suspend does not darken the resume", { skip }, () => {
   const r = run(`
     config({ lockEnabled: false })
