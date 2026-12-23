@@ -237,3 +237,21 @@ Stay Awake does not close the screensaver in either mode ("Cancelling the idle c
 **Why.** Codex review of 1.6.3 (Medium): `sleepSystem` did not stop `lockRetryTimer` and a lock helper from before the call could arm it again, so a resume could be followed by another lock. Four separate lists of timers to stop had made the omission easy.
 **Real sleep.** `sleepClock` runs from the service's start, so any attempt can be checked, also for a sleep by the lid or the menu. A wall clock moved forward by more than 1 s drops the retry pending at that moment, the lock's included.
 **Alternative rejected.** Only stopping `lockRetryTimer` in `sleepSystem`: leaves the helper in flight and the other stages. An attempt number per stage: says nothing about a sleep the service did not ask for.
+
+## 2026-12-23 · A settings action reads first and writes only its keys
+**Decision.** Completes "Config writes start from shell.json read at the moment of the write". Every public settings action (`setStageTimeout`, `setStageEnabled`, `setSuspendThenHibernate`, and the IPC calls that toggle) starts with `readSettingsNow`. Early returns, bounds, the time a stage is moved to and the entry written all come from that one read, and `mutateIdleConfig` does not read again.
+- Switching off changes the switch alone. Switching on adds the stage's time only when the group order moves it, and the exclusive stage's switch only when it was on
+- The screensaver switch and Stay Awake are flag files: `flagOnDisk` reads them in the same way, except while the service's own writer runs. A second screensaver switch during that write is written after it (`pendingScreensaverOff`)
+**Why.** Second Codex review of 1.6.3 (Medium): the fresh read came after the time and the bounds had been taken from the cached settings, so switching lock off wrote back a lock time the CLI had just changed, and a lock time was accepted past a suspend time already lowered on disk.
+**Still written beyond the action's keys, on purpose.** The stock `idle` block's keys on the first write, "Hibernate after" off with suspend, and suspend off when both sleep stages were on by hand ("Every config write keeps the stage rules").
+**Alternative rejected.** Computing inside `mutateIdleConfig`'s callback after its own read: leaves the early returns and toggles on cached values.
+
+## 2026-12-23 · A stage switched or retimed during an absence starts over
+**Decision.** One rule for the five stages (`stageSwitched`, `stageRetimed`, `restartStage`), extending "A retry belongs to its attempt" and "A running cycle keeps its deadlines through config changes":
+- Switched off: its attempt is forgotten, a helper in flight included, with the retries it used. On again it starts at `awaySince` plus its time, on the next tick if that has passed, with all its retries
+- Moved to a time still to come while its attempt is not confirmed: the same. Moved to a time already past: its retries go on
+- The lock, whose cycle runs once per absence, waits on `lockTimer` (`lockRestarted`) instead of a retry delay, and asks first whether the session is locked. A confirmed lock or standby is not repeated
+**Re-armed monitor.** A change of the first idle time re-arms the cycle monitor, and a new monitor reads active until its whole timeout has run. During an absence `userActive` reads the watch monitor instead until the new one has gone idle. Before, the screensaver retries were skipped, the launch grace cancelled the cycle with its lock, and a failed native launch ended the absence.
+**Why.** Second Codex review of 1.6.3 (two Medium): a lock switched back on locked after 5 s with its new time 13 minutes away, and a screensaver switched off and on kept its used-up retries.
+**Residual.** After a re-arm, a native screensaver dismissed inside its 1.5 s launch grace by input that stops at once reads as closed with the user away. The next input ends the absence.
+**Alternative rejected.** Checking the time in the helpers' exit handlers: also changes a lock started by a refused sleep, which is confirmed whatever its time.

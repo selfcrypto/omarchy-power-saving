@@ -10,7 +10,7 @@ Budget 15 KB.
 | Released | 1.6.0 (`8be2ffe`), verified on the marketplace (#12622, approved 2026-10-26) |
 | In review | 1.6.2 (tag `v1.6.2`), `[Verify]` #15657 retargeted on 2026-12-04 after the reviewer's finding on 1.6.1 (a second settings change undid the first). Push nothing until it is approved |
 | `main` on GitHub | 1.6.2, tag `v1.6.2` |
-| Branch `fix/fresh-entry-and-lock-confirm` | 1.6.3, local, not merged or pushed: the two Medium findings of the marketplace review of 1.6.2 (writes over a CLI change, lock marked done before it is confirmed) and the same defect in standby, suspend, hibernate and screensaver. Includes the native screensaver of Omarchy 4.6 and idle sleep calls that never ask for a password, and one rule for ending retries (the Medium finding of the Codex review of this branch). Node tests only (198) |
+| Branch `fix/fresh-entry-and-lock-confirm` | 1.6.3, local, not merged or pushed: the two Medium findings of the marketplace review of 1.6.2 (writes over a CLI change, lock marked done before it is confirmed) and the same defect in standby, suspend, hibernate and screensaver. Includes the native screensaver of Omarchy 4.6 and idle sleep calls that never ask for a password, one rule for ending retries (the Medium finding of the Codex review of this branch) and the three Medium findings of its second review. Node tests only (273) |
 | Installed copy | 1.6.0 plus the 1.6.1 working files (`AccentSwitch.qml`, `Panel.qml`) copied in; `omarchy plugin update` after approval |
 | Branch `feat/native-screensaver-46` | Superseded: both commits are in the 1.6.3 branch, changed there. Can be deleted |
 | Not checked live | 1.6.2 ran only in the headless service tests (44) and the review reproductions. The screen was locked during the release, so the shell was not restarted. Live check steps: two quick IPC timeout writes on stages that are off, both must reach `~/.config/omarchy/shell.json` |
@@ -32,6 +32,9 @@ namespace on its command line: the binary then declines to start (`screensaver-u
 8. Suspend on, with `systemd-inhibit --what=sleep --mode=block sleep 600` running: no password prompt, `suspend-refused`,
    `suspend-retry-scheduled: 1 in 60 s`. End the inhibitor and the machine must really suspend within the minute,
    then `suspend-confirmed` and no retry after the resume.
+
+9. `omarchy bar set io.github.selfcrypto.power-saving lock 1200` and at once `omarchy-shell idle stage standby on`:
+   `~/.config/omarchy/shell.json` has both.
 
 On an Omarchy before 4.6 the same build shows `"terminal"` and behaves as 1.6.2. No such machine is left here.
 
@@ -56,6 +59,12 @@ On an Omarchy before 4.6 the same build shows `"terminal"` and behaves as 1.6.2.
 - Only the keyboard wakes the PC from suspend (kernel USB wakeup, udev rule), not the plugin.
 
 ## Done
+
+- **2026-12-23.** 1.6.3, same branch: the three Medium findings of the second Codex review. Settings actions decide and
+  write from the settings on disk (decision "A settings action reads first and writes only its keys"), and a stage
+  switched or retimed during an absence starts over at its time with all its retries (decision "A stage switched or
+  retimed during an absence starts over"). Found on the way: a cycle monitor re-armed during the absence was taken for
+  the user back (`userActive`), and a second screensaver switch during the first one's write was lost. 273 node tests pass.
 
 - **2026-12-23.** 1.6.3, same branch: the Codex review found lock retries surviving a suspend or hibernate call.
   Every retry now ends through `cancelRetries` and counts only while its attempt is open (`attemptOpen`), decision

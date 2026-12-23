@@ -134,6 +134,11 @@ Running a stage by hand works even when its switch is off.
 
 ## Behaviour
 
+All stages:
+
+- A stage switched on or given another time while you are away still counts
+  from your last activity. If that time has passed, it runs at once.
+
 Screensaver:
 
 - A mouse move or a key press ends it. Before Omarchy 4.6 the stock
