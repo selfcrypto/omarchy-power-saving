@@ -31,11 +31,13 @@
 //                holds the entry (hostWrites counts the writes). With it:
 //                  hostSet(key, value)  what `omarchy bar set` does: the host's copy
 //                                       changes at once, the file delayMs later
+//                  hostUnset(key)       the same for a key taken out of the entry
 //                  addPanel()           a panel as the bar makes it, with Panel.qml's
 //                                       own hand-over of `settings`: gets `bar`, then
 //                                       the host's copy of the entry, then every change
 //                                       of it before the call that made it returns
 //                  addBarePanel()       the same, before the bar sets `settings`
+//                  removePanel(panel)   its monitor is gone
 //   realFlags    the screensaver and Stay Awake flags with Service.qml's own
 //                probes, writers and watchers, on files in the temp HOME.
 //                omarchy-toggle is a stand-in that waits 0.3 s before it writes
@@ -166,6 +168,15 @@ function serviceQml(body, options) {
     var next = JSON.parse(JSON.stringify(root.hostMemory))
     next[key] = value
     hostAccept(next)
+  }
+  function hostUnset(key) {
+    var next = JSON.parse(JSON.stringify(root.hostMemory))
+    delete next[key]
+    hostAccept(next)
+  }
+  function removePanel(panel) {
+    root.panels = root.panels.filter(function(p) { return p !== panel })
+    panel.destroy()
   }
   function injectSettings(panel) { panel.settings = JSON.parse(JSON.stringify(root.hostMemory)) }
   function addBarePanel() {

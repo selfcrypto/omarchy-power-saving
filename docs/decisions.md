@@ -294,3 +294,15 @@ Stay Awake does not close the screensaver in either mode ("Cancelling the idle c
 **Why.** With the widget beside the clock or in the tray's drawer the lookup answered `{}`: the plugin ran on defaults, and a write of its own was never confirmed. Found while checking the host for the review of 1.6.3.
 **Alternative rejected.** Walking every key of `layout`: reads sections the host does not know. `Util.barSections` from `qs.Commons`: missing before 4.5, and the model is tested with node.
 **Not covered.** The host's `updateEntryInline` also writes to an entry in `plugins[]` when the layout has none. A widget is enabled into the layout, so only a file edited by hand gets there.
+
+## 2026-12-23 · The host's entry is the base of every write
+**Decision.** Replaces two points of "Changes the host has not saved yet come from the panel": the file as the base of a write, and the rejection of writing from the host's copy.
+- Every settings action and every retry reads the file, then `adoptHostEntry` puts all that still tells the entry in effect from the host's entry on `pendingWrites`, removed keys included. For the rest of that turn both are the same entry, so bounds, early returns and the write itself go by it
+- The host wins over an own write of the same key still pending. The host's entry already contains every own write it accepted, so a difference is a later change
+- Outside an action the stages follow the file with the pending keys on top, as before. `noteHostEntry` still queues what the host changes, now with the keys it removed, and logs them as `config-host-change`
+- A panel that is destroyed calls `releaseHostEntry`. After the last one the service forgets the host's entry and writes start from the file again
+**Why.** Following only the differences between two hand-overs lost three cases (review of `d3f99bd`): a change made before the first panel, a removed key, and a change made before the service first read the file. Without the release, a write after a monitor was unplugged would start from an old entry and undo saved changes.
+**Residual.** Two cases:
+- An edit made to `shell.json` by hand is overwritten when a settings action runs before the host's file watcher has loaded it, normally milliseconds (reproduced headless, the version before kept it). The host reloads the file on change (`shell/shell.qml:164-173` in 4.6.2). The host saves its whole config on any other write too, so an edit to other parts of the file has the same window without this plugin
+- With no bar on screen, a CLI change and an IPC settings call a few milliseconds apart can still lose the CLI's
+**Alternative rejected.** Telling a newer file from an older one by the values the host has held: the values from before the first panel are unknown, so it can write back a key the host has changed.

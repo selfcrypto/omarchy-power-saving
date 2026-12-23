@@ -338,16 +338,28 @@ function entryChanges(current, next) {
   return count ? { changes: changes, before: before } : null
 }
 
-// The entry in effect: the file's entry with the keys of every write this
-// service made that the file has not shown yet, oldest first. A key changed
-// elsewhere (`omarchy bar set`, an editor) and not set by a pending write is
-// the file's.
+// Every difference between two whole entries, in the shape of entryChanges. A
+// key `to` lacks is one too, with undefined as its new value.
+function entryDiff(from, to) {
+  var all = {}
+  for (var gone in from || {}) all[gone] = undefined
+  for (var key in to || {}) all[key] = to[key]
+  return entryChanges(from, all)
+}
+
+// The entry in effect: the file's entry with the keys of every write the
+// file has not shown yet, oldest first (undefined takes the key out). A key
+// changed elsewhere (`omarchy bar set`, an editor) and not set by a pending
+// write is the file's.
 function entryInEffect(fileEntry, pending) {
   var out = {}
   for (var key in fileEntry || {}) out[key] = fileEntry[key]
   var list = pending || []
   for (var i = 0; i < list.length; i++)
-    for (var changed in list[i].changes) out[changed] = list[i].changes[changed]
+    for (var changed in list[i].changes) {
+      if (list[i].changes[changed] === undefined) delete out[changed]
+      else out[changed] = list[i].changes[changed]
+    }
   return out
 }
 
@@ -449,6 +461,7 @@ if (typeof module !== "undefined") {
     mergedStageConfig: mergedStageConfig,
     stageSettingsFor: stageSettingsFor,
     entryChanges: entryChanges,
+    entryDiff: entryDiff,
     entryInEffect: entryInEffect,
     pendingAfterLoad: pendingAfterLoad
   }

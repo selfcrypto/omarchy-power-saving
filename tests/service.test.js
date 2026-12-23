@@ -176,9 +176,11 @@ test("the settings are read and a write confirmed with the widget beside the clo
 
 // The finding of the marketplace review of 1.6.3: a change the host accepted
 // and had not saved yet was overwritten by the plugin's next write.
-const unsavedHost = body => run(`
+// `before` runs ahead of the first panel.
+const unsavedHost = (body, before = "") => run(`
   after(300, function() {
     fileHost(fileEntrySettings, 80)
+    ${before}
     addPanel()
     ${body}
     after(900, function() {
@@ -218,6 +220,84 @@ for (const [name, body, changed, more] of unsavedCases) {
     assert.deepStrictEqual(unsavedHost(body), Object.assign({ host: entry, file: entry, effective: entry, pending: 0 }, more))
   })
 }
+
+test("a change the host took before any panel handed the entry over is kept", { skip }, () => {
+  const entry = { screensaver: 150, lock: 1200, lockEnabled: true, standby: 600, standbyEnabled: true }
+  assert.deepStrictEqual(unsavedHost(`setStageEnabled("standby", true)`, `hostSet("lock", 1200)`),
+    { host: entry, file: entry, effective: entry, pending: 0 })
+})
+
+test("a time is checked against the host's entry, taken before any panel too", { skip }, () => {
+  const r = unsavedHost(`
+    result("refused", setStageTimeout("standby", 400))
+    result("bounds", stageTimeoutBounds("standby"))`, `
+    hostSet("standbyEnabled", true)
+    hostSet("screensaver", 500)`)
+  assert.strictEqual(r.refused, false)
+  assert.strictEqual(r.bounds.min, 500)
+  assert.strictEqual(r.file.screensaver, 500)
+  assert.strictEqual(r.file.standby, 600)
+  assert.strictEqual(r.pending, 0)
+})
+
+test("a key the host removed is not written back", { skip }, () => {
+  const entry = { screensaver: 150, lockEnabled: true, standby: 600, standbyEnabled: true }
+  const r = unsavedHost(`
+    hostUnset("lock")
+    result("event", lastEvent)
+    result("lock", stageTimeout("lock"))
+    setStageEnabled("standby", true)`)
+  assert.deepStrictEqual(r, { event: "config-host-change: lock", lock: 300, host: entry, file: entry, effective: entry, pending: 0 })
+})
+
+test("a change the host took before the service read the file is kept", { skip }, () => {
+  const entry = { screensaver: 150, lock: 1200, lockEnabled: true, standby: 600, standbyEnabled: true }
+  assert.deepStrictEqual(unsavedHost(`
+    hostSet("lock", 1200)
+    setStageEnabled("standby", true)`, `root.fileConfig = null`), { host: entry, file: entry, effective: entry, pending: 0 })
+})
+
+test("a key the host changed or removed after an own write stays so through the retry and the next write", { skip }, () => {
+  const entry = { screensaver: 150, lockEnabled: true, standby: 800, standbyEnabled: true }
+  const r = unsavedHost(`
+    setStageTimeout("standby", 700)
+    setStageTimeout("lock", 900)
+    hostSet("standby", 800)
+    hostUnset("lock")
+    retryPendingWrite()
+    result("retried", hostMemory)
+    setStageEnabled("standby", true)`)
+  assert.deepStrictEqual(r.retried, { screensaver: 150, lockEnabled: true, standby: 800, standbyEnabled: false })
+  assert.deepStrictEqual([r.host, r.file, r.effective, r.pending], [entry, entry, entry, 0])
+})
+
+// A monitor unplugged: nobody hands the later changes over, and the entry last
+// handed over is old.
+test("with the last panel gone a write is built on the file again", { skip }, () => {
+  const r = run(`
+    after(300, function() {
+      fileHost(fileEntrySettings, 0)
+      var first = addPanel()
+      var second = addPanel()
+      removePanel(first)
+      after(100, function() {
+        result("one", hostEntrySettings !== null)
+        removePanel(second)
+        after(100, function() {
+          result("none", hostEntrySettings)
+          hostSet("lock", 1200)
+          hostUnset("suspend")
+          after(500, function() {
+            setStageEnabled("standby", true)
+            result("written", hostEntry)
+            done()
+          })
+        })
+      })
+    })
+  `, { realConfig: true, shellEntry: { lock: 300, suspend: 1800, standbyEnabled: false } })
+  assert.deepStrictEqual(r, { one: true, none: null, written: { lock: 1200, standbyEnabled: true } })
+})
 
 test("a time the host already took from bar set is not refused", { skip }, () => {
   const r = unsavedHost(`

@@ -242,6 +242,15 @@ test("a write only carries the keys it changes", () => {
     { changes: { lock: 600 }, before: { lock: 300 } })
 })
 
+test("a key taken out of the entry is a difference, pending until the file lacks it", () => {
+  assert.strictEqual(M.entryDiff({ lock: 300 }, { lock: 300 }), null)
+  const gone = M.entryDiff({ lock: 300, x: 1 }, { x: 2, y: 3 })
+  assert.deepStrictEqual(gone, { changes: { lock: undefined, x: 2, y: 3 }, before: { lock: 300, x: 1, y: undefined } })
+  assert.deepStrictEqual(M.entryInEffect({ lock: 300, x: 1 }, [gone]), { x: 2, y: 3 })
+  assert.strictEqual(M.pendingAfterLoad([gone], { lock: 300, x: 1 }).outcome, "in-transit")
+  assert.strictEqual(M.pendingAfterLoad([gone], { x: 2, y: 3 }).outcome, "acknowledged")
+})
+
 test("a stage timeout is at most 24 h, and its milliseconds fit a timer", () => {
   assert.strictEqual(M.MAX_TIMEOUT_SECONDS, 86400)
   assert.ok(M.MAX_TIMEOUT_SECONDS * 1000 < 2147483647)

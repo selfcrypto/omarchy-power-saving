@@ -9,7 +9,7 @@ Budget 15 KB.
 |---|---|
 | Released | 1.6.0 (`8be2ffe`), verified on the marketplace (#12622, approved 2026-10-26) |
 | In review | 1.6.3 (tag `v1.6.3`), `[Verify]` #19462 filed on 2026-12-23, reviewed with one finding (a `bar set` the host has not saved yet is overwritten), answered in 1.6.4. #15657 (1.6.2) was closed on 2026-12-12 with two Medium findings open (writes over a CLI change, lock marked done before it is confirmed), both answered in 1.6.3, with the same defect fixed in standby, suspend, hibernate and screensaver, and the native screensaver of Omarchy 4.6. Push nothing until it is approved |
-| Branch `fix/host-entry-merge` | 1.6.4, local, not pushed. Answers the review of 1.6.3 on #19462: a write keeps a `bar set` the host has accepted and not saved. Also reads the entry in the bar sections added in Omarchy 4.5. One live check owed, below |
+| Branch `fix/host-entry-merge` | 1.6.4, local, not pushed. Answers the review of 1.6.3 on #19462: a write starts from the entry the host holds in memory, so it keeps a `bar set` the host has accepted and not saved. Also reads the entry in the bar sections added in Omarchy 4.5. One live check owed, below |
 | `main` on GitHub | 1.6.3, tag `v1.6.3` |
 | Installed copy | 1.6.3, the released commit |
 | Branch `feat/native-screensaver-46` | Superseded: both commits are in the 1.6.3 branch, changed there. Can be deleted |
@@ -23,6 +23,9 @@ With the branch in the plugin clone and the shell restarted (`docs/runbooks/test
    `~/.config/omarchy/shell.json` has both
 2. The log has `config-host-change: lock` for that `bar set`. It shows that `Panel.qml` hands the entry over in the real
    bar, which the headless tests only imitate
+
+Both were seen on 2026-12-23 with `d3f99bd`. The host's entry became the base of every write after that, so they are owed again
+for the new code.
 
 The save takes about 10 ms and two commands typed one after the other are slower, so 1 can pass without the fix. 2 is the
 proof of the panel's part. A `bar set` of the value already in effect logs nothing.

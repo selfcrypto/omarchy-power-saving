@@ -29,16 +29,22 @@ Panel {
   // is ahead of shell.json, and again in the same turn as every change. The
   // service gets each one. The bar sets `bar` before `settings`, so until the
   // first injection `settings` is the base's empty object, not the entry. A
-  // service from before an update stays loaded and may lack the function.
+  // service from before an update stays loaded and may lack the functions.
+  // A panel that goes tells the service it handed to.
   property bool settingsInjected: false
+  readonly property var handToken: ({})
+  property var handedTo: null
   onSettingsChanged: {
     if (bar) settingsInjected = true
     handSettings()
   }
   onSvcChanged: handSettings()
   function handSettings() {
-    if (settingsInjected && svc && typeof svc.noteHostEntry === "function") svc.noteHostEntry(settings)
+    if (!settingsInjected || !svc || typeof svc.noteHostEntry !== "function") return
+    handedTo = svc
+    svc.noteHostEntry(settings, handToken)
   }
+  Component.onDestruction: if (handedTo && typeof handedTo.releaseHostEntry === "function") handedTo.releaseHostEntry(handToken)
   readonly property bool stayAwake: ready ? svc.stayAwake : false
   readonly property bool powerSaving: ready && !svc.stayAwake && !svc.stockIdleEnabled
 

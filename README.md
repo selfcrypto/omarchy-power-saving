@@ -389,12 +389,14 @@ Stage names for `stage` and `timeout` are `screensaver`, `standby`, `lock`,
 - The service reads `shell.json` itself and does not use the `barConfig`
   snapshot the host passes to plugins. In 4.0.3 that snapshot is refreshed
   one config event late.
-- Every settings write reads `shell.json` at that moment and changes only the
-  keys it sets, so a change made with `omarchy bar set` or an editor is kept.
-- The shell writes the file a few milliseconds after it accepts a change. The
-  panel gets the change at once and passes it to the service, so a write inside
-  that window keeps it too. This needs a bar on screen: with no monitor
-  connected only the file counts.
+- A settings write starts from the entry as the shell holds it in memory and
+  changes only the keys it sets, so a key changed or removed there, by
+  `omarchy bar set` for example, stays so even before the shell has saved it.
+  The panel passes that entry to the service. With no bar on screen (no monitor
+  connected) a write starts from `shell.json` as it is at that moment.
+- The shell loads an edit made to `shell.json` by hand as soon as its file
+  watcher reports it, normally within milliseconds. A settings write before
+  that puts back the entry the shell had.
 
 ## Working on the code
 

@@ -88,16 +88,18 @@ Item {
     fileConfig && IdleModel.isObject(fileConfig.bar) ? fileConfig.bar : (shell ? shell.barConfig : null), pluginId)
   // Writes not yet seen in the file, oldest first, each as the keys it set
   // ({ changes, before }, IdleModel.entryChanges): this service's own and the
-  // changes the host accepted from elsewhere (noteHostEntry). The entry in effect is the
-  // file's with these keys on top, so a second write keeps the first and a key
-  // changed elsewhere meanwhile is kept too. Unconfirmed writes are issued
-  // again (pendingSettleTimer, retryPendingWrite).
+  // host's own differences from the file (noteHostEntry, adoptHostEntry). The
+  // entry in effect is the file's with these keys on top, so a second write
+  // keeps the first and a key changed elsewhere meanwhile is kept too.
+  // Unconfirmed writes are issued again (pendingSettleTimer, retryPendingWrite).
   property var pendingWrites: []
   property int pendingRetries: 0
   readonly property int pendingRetryLimit: 3
   // The entry as the host last held it in memory, from the panel (noteHostEntry).
-  // Null until a panel hands it over.
+  // Null while no panel is there to hand it over. It is the base of every write.
   property var hostEntrySettings: null
+  // The panels that keep it current, one token each.
+  property var hostEntryPanels: []
   // This service's own updateEntryInline call is running (writeHostEntry).
   property bool hostEntryWriting: false
   readonly property var entrySettings: IdleModel.entryInEffect(fileEntrySettings, pendingWrites)
@@ -1498,14 +1500,13 @@ Item {
   // Writes go through the shell's own shell.json writer, as the inline
   // settings of this plugin's bar entry: the one config a scoped plugin may
   // write, and the same thing `omarchy bar set` edits. The host takes only a
-  // whole entry and replaces it, so each write is built from shell.json read
-  // in the same turn (readSettingsNow) with this service's pending keys on
-  // top, and only the keys the action sets change. The public action reads,
-  // before anything it decides (bounds, early returns, notes), and this
-  // function does not read again: what was checked is what is written.
-  // The host saves the file a few milliseconds after it accepts a change, so
-  // the read alone misses one made just before. Those come from the panel and
-  // are among the pending keys (noteHostEntry).
+  // whole entry and replaces it, so each write is the entry as the host holds
+  // it (adoptHostEntry) with only the keys the action sets changed. With no
+  // panel to hand that over, the base is shell.json read in the same turn
+  // with the pending keys on top. The public action reads both
+  // (readSettingsNow) before anything it decides (bounds, early returns,
+  // notes), and this function does not read again: what was checked is what
+  // is written.
   function mutateIdleConfig(label, mutate) {
     if (!root.shell || typeof root.shell.updateEntryInline !== "function") {
       logEvent("config-write-skipped", label + " (no shell)")
@@ -1520,10 +1521,14 @@ Item {
     var written = writeHostEntry(next)
     logEvent(written === false ? "config-write-rejected" : "config", label)
     if (written === false) return false
+    addPendingWrite(change)
+    return true
+  }
+
+  function addPendingWrite(change) {
     root.pendingWrites = root.pendingWrites.concat([change])
     root.pendingRetries = 0
     pendingSettleTimer.restart()
-    return true
   }
 
   // The host hands the entry back through the panel before updateEntryInline
@@ -1539,23 +1544,40 @@ Item {
 
   // This plugin's entry as the host holds it now, from the panel: every
   // monitor's panel calls this in the same turn as each change, the host's
-  // save comes later. The keys that changed since the last call and are not in
-  // effect yet were set elsewhere (`omarchy bar set`). They wait in
-  // pendingWrites until the file shows them, like this service's own. Only
-  // changes count: a key that differs from the file without having changed here
-  // is an edit on disk the host has not loaded, and the file has it right.
-  function noteHostEntry(entry) {
+  // save comes later. The keys that changed or went since the last call and
+  // are not in effect yet were changed elsewhere (`omarchy bar set`). They wait
+  // in pendingWrites until the file shows them, like this service's own, so
+  // the stages follow them at once. Only changes count here: a key that differs
+  // from the file without having changed is an edit on disk the host has not
+  // loaded, and the stages go by the file. `panel` is the panel's token.
+  function noteHostEntry(entry, panel) {
     if (!IdleModel.isObject(entry)) return
+    if (root.hostEntryPanels.indexOf(panel) < 0) root.hostEntryPanels = root.hostEntryPanels.concat([panel])
     var last = root.hostEntrySettings
     root.hostEntrySettings = entry
     if (last === null || root.hostEntryWriting) return
-    var accepted = IdleModel.entryChanges(last, entry)
+    var accepted = IdleModel.entryDiff(last, entry)
     var change = accepted ? IdleModel.entryChanges(root.entrySettings, accepted.changes) : null
     if (!change) return
     logEvent("config-host-change", Object.keys(change.changes).join(", "))
-    root.pendingWrites = root.pendingWrites.concat([change])
-    root.pendingRetries = 0
-    pendingSettleTimer.restart()
+    addPendingWrite(change)
+  }
+
+  // A panel is going (its monitor, or the widget). After the last one nobody
+  // reports the host's changes, so the entry it left is no base for a write.
+  function releaseHostEntry(panel) {
+    root.hostEntryPanels = root.hostEntryPanels.filter(function(p) { return p !== panel })
+    if (root.hostEntryPanels.length === 0) root.hostEntrySettings = null
+  }
+
+  // Before a write: whatever still tells the entry in effect from the host's
+  // goes on the pending keys, so for the rest of the turn both are the same.
+  // The host's side wins whether it changed the key before any panel was
+  // there, before the file was read, or after a write of this service.
+  function adoptHostEntry() {
+    if (root.hostEntrySettings === null) return
+    var change = IdleModel.entryDiff(root.entrySettings, root.hostEntrySettings)
+    if (change) addPendingWrite(change)
   }
 
   // shell.json read now instead of at the watcher's next reload: the load
@@ -1574,10 +1596,12 @@ Item {
     view.reload()
   }
 
-  // First line of every public settings action: the settings as they are on
-  // disk now, the watchers may not have delivered the last change yet.
+  // First line of every public settings action: the settings as they are now
+  // on disk (the watchers may not have delivered the last change yet) and in
+  // the host, which may not have saved its last change yet.
   function readSettingsNow() {
     readShellConfigNow()
+    adoptHostEntry()
     // Under its own writer the file still has the old value.
     if (screensaverToggleWriter.running) return
     root.screensaverFlag.revision++
@@ -1635,11 +1659,10 @@ Item {
   }
 
   // pendingSettleTimer ran out and the file has not shown every pending key.
-  // The entry is built again from shell.json as it is now, with the keys
-  // still pending on top, so a key changed elsewhere since the first try is
-  // kept. The host answers false when its own copy already holds the entry
-  // (the file write is still on its way) and writes it when it lost it. After
-  // pendingRetryLimit tries the file wins.
+  // The entry is built again on the same base as a first write, so a key
+  // changed elsewhere since the first try is kept. The host answers false when
+  // its own copy already holds the entry (the file write is still on its way)
+  // and writes it when it lost it. After pendingRetryLimit tries the file wins.
   function retryPendingWrite() {
     if (root.pendingWrites.length === 0) return
     readShellConfigNow()
@@ -1651,7 +1674,9 @@ Item {
       shellConfigFile.reload()
       return
     }
-    root.pendingRetries++
+    var retries = root.pendingRetries + 1
+    adoptHostEntry()
+    root.pendingRetries = retries
     var next = IdleModel.stageSettingsFor(root.entrySettings, root.stageConfig)
     IdleModel.exclusiveSettings(next, root.canHibernate)
     var written = root.shell && typeof root.shell.updateEntryInline === "function"
