@@ -255,3 +255,14 @@ Stay Awake does not close the screensaver in either mode ("Cancelling the idle c
 **Why.** Second Codex review of 1.6.3 (two Medium): a lock switched back on locked after 5 s with its new time 13 minutes away, and a screensaver switched off and on kept its used-up retries.
 **Residual.** After a re-arm, a native screensaver dismissed inside its 1.5 s launch grace by input that stops at once reads as closed with the user away. The next input ends the absence.
 **Alternative rejected.** Checking the time in the helpers' exit handlers: also changes a lock started by a refused sleep, which is confirmed whatever its time.
+
+## 2026-12-23 · An answer older than a request does not replace it
+**Decision.** The two flags (screensaver switch, Stay Awake) are written by one process and read by another, so an answer can predate a request.
+- While a flag's writer runs, queued request included, the service's state is the one requested last. Nothing read replaces it, and early returns and toggles compare with it
+- Each flag has a revision (`screensaverFlag`, `stayAwakeFlag`) that moves with every request, every end of a write and every direct read. A probe's answer counts only if the revision is the one it started at (`flagProbeCurrent`)
+- A refresh asked for while a probe runs is made again after it (`again`), so the read after the last write always happens
+- `reloadFile` ends a `FileView` load in flight before `reload()`. Quickshell drops a `reload()` during a load, so `readShellConfigNow` could answer with what a watcher's earlier load had read, and a change notice could be lost
+**Why.** Third Codex review of 1.6.3 (Medium): screensaver off, an old probe's answer, screensaver on. The second request returned success and the first write left the screensaver off. The dropped `reload()` was found checking the other readers, reproduced with the real `FileView`.
+**Other asynchronous readers, checked and left.** `hibernateProbe`: only reports what the system can do, no request sets it. `screensaverModeProbe`: an old answer is corrected by the next helper's exit 5. `screensaverAdoptProbe`: runs once at start, and a window closed meanwhile is forgotten at the next input. Lock, sleep, screensaver and DPMS helpers: their exits are tied to an attempt, an absence or the queued request.
+**Residual.** A stage switched off and on again before the host's first write lands, then a read of the old file, clears both pending writes because the file already shows the last value. If another action then reads the file between the two writes landing, it writes the first switch back. In the file alone, our own earlier write and an outside edit to the same value look the same. Keeping those writes pending would overwrite a `bar set` made in the next 2 s instead.
+**Alternative rejected.** Ignoring answers only while the writer runs: a probe started during the write can answer after it.

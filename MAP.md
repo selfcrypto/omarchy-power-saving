@@ -10,6 +10,7 @@ grep it). This file says what each file is for and where to go for a kind of cha
 | When a stage fires, what it does | `Service.qml` (`syncMonitors`, `scheduleAwayStage`, `startIdleCycle`, `scheduleCycleStages`, `scheduleDeferredStages`) | README "Behaviour" |
 | Suspend and hibernate never both on | `IdleModel.js` (`EXCLUSIVE`, `exclusiveSettings`), `Service.qml` (`mutateIdleConfig`, `setGatedStage`) | `tests/idle-model.test.js` |
 | Which stage times are allowed | `IdleModel.js` (`GROUP_ORDER`, `timeoutBounds`, `MAX_TIMEOUT_SECONDS`, `cappedBounds`, `timeoutFromConfig`), `Service.qml` (`setStageTimeout`, `stageTimeoutBounds`, `timeoutWhenEnabled`) | `tests/idle-model.test.js`, `tests/service.test.js`, README "Order within a group" and "Configuration" |
+| Reading the screensaver and Stay Awake flags, old answers against new requests | `Service.qml` (`screensaverFlag`, `stayAwakeFlag`, `probeFlag`, `flagProbeCurrent`, `flagProbeEnded`, `screensaverToggleWritten`, `stayAwakePersisted`, `reloadFile`) | the "flag probe" rows in `tests/service.test.js` |
 | Switching a stage on or off, any settings action | `Service.qml` (`setStageEnabled`, `setGatedStage`, `setStageTimeout`, `setSuspendThenHibernate`; each reads first with `readSettingsNow`; `writeScreensaverToggle`, `readStayAwakeNow`) | the "settings action over a change on disk" rows in `tests/service.test.js` (a new action gets its row) |
 | How a config write lands, writes close together | `Service.qml` (`mutateIdleConfig`, `readShellConfigNow`, `pendingWrites`, `pendingSettleTimer`, `retryPendingWrite`, `applyShellConfigText`), `IdleModel.js` (`entryChanges`, `entryInEffect`, `pendingAfterLoad`) | `tests/idle-model.test.js`, `tests/service.test.js` |
 | Config keys and their defaults | `Service.qml` (`default*Seconds`), `IdleModel.js` (`STAGE_KEYS`, `mergedStageConfig`) | README "Configuration" |
@@ -42,6 +43,6 @@ grep it). This file says what each file is for and where to go for a kind of cha
 | `IdleModel.js` | Pure helpers: config parsing, stage order and bounds, summaries |
 | `tests/idle-model.test.js` | Stage bounds, clamping, summary order, config writes before a reload |
 | `tests/service.test.js` | `Service.qml` run headless through its own functions and bindings; skipped without quickshell |
-| `tests/service-harness.js` | Builds that headless service from `Service.qml` with inert processes, monitors and file views |
+| `tests/service-harness.js` | Builds that headless service from `Service.qml` with inert processes, monitors and file views (`realConfig`, `realFlags` use the real ones on temp files) |
 | `manifest.json` | Plugin id, version, marketplace descriptions, entry points |
 | `preview.png` | Marketplace image, 1920×960, made from a screenshot of the panel |
