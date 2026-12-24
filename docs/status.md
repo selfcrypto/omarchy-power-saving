@@ -8,10 +8,10 @@ Budget 15 KB.
 | Thing | State |
 |---|---|
 | Released | 1.6.0 (`8be2ffe`), verified on the marketplace (#12622, approved 2026-10-26) |
-| In review | 1.6.3 (tag `v1.6.3`), `[Verify]` #19462 filed on 2026-12-23, reviewed with one finding (a `bar set` the host has not saved yet is overwritten), answered in 1.6.4. #15657 (1.6.2) was closed on 2026-12-12 with two Medium findings open (writes over a CLI change, lock marked done before it is confirmed), both answered in 1.6.3, with the same defect fixed in standby, suspend, hibernate and screensaver, and the native screensaver of Omarchy 4.6. Push nothing until it is approved |
-| Branch `fix/host-entry-merge` | 1.6.4, local, not pushed. Answers the review of 1.6.3 on #19462: a write starts from the entry the host holds in memory, so it keeps a `bar set` the host has accepted and not saved. Also reads the entry in the bar sections added in Omarchy 4.5. One live check owed, below |
-| `main` on GitHub | 1.6.3, tag `v1.6.3` |
-| Installed copy | 1.6.3, the released commit |
+| In review | 1.6.4 (tag `v1.6.4`), `[Verify]` #19462 retargeted on 2026-12-24. It was filed for 1.6.3 on 2026-12-23 and reviewed with one finding (a `bar set` the host has not saved yet is overwritten), answered in 1.6.4. #15657 (1.6.2) was closed on 2026-12-12 with two Medium findings open (writes over a CLI change, lock marked done before it is confirmed), both answered in 1.6.3, with the same defect fixed in standby, suspend, hibernate and screensaver, and the native screensaver of Omarchy 4.6. Push nothing until it is approved |
+| 1.6.4 | Answers the review of 1.6.3 on #19462: a write starts from the entry the host holds in memory, so it keeps a `bar set` the host has accepted and not saved. Also reads the entry in the bar sections added in Omarchy 4.5. Live check done, below |
+| `main` on GitHub | 1.6.4, tag `v1.6.4` |
+| Installed copy | 1.6.4, the released commit |
 | Branch `feat/native-screensaver-46` | Superseded: both commits are in the 1.6.3 branch, changed there. Can be deleted |
 | Not checked live | 1.6.2 ran only in the headless service tests (44) and the review reproductions. The screen was locked during the release, so the shell was not restarted. Live check steps: two quick IPC timeout writes on stages that are off, both must reach `~/.config/omarchy/shell.json` |
 
